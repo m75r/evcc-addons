@@ -26,6 +26,27 @@ function open(url: string): Promise<{ ws: WebSocket; first: string }> {
   });
 }
 
+/** Upgrade-Anfrage mit frei wählbarem Host und Origin; bei 101 endet sie nach den Headern */
+function rawUpgrade(port: number, host: string, origin?: string): Promise<string> {
+  const originLine = origin === undefined ? "" : `Origin: ${origin}\r\n`;
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(port, "127.0.0.1", () =>
+      socket.write(
+        `GET /ws HTTP/1.1\r\nHost: ${host}\r\n${originLine}Connection: Upgrade\r\n` +
+          "Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n" +
+          "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+      ),
+    );
+    let data = "";
+    socket.on("data", (chunk) => {
+      data += chunk.toString();
+      if (data.startsWith("HTTP/1.1 101") && data.includes("\r\n\r\n")) socket.destroy();
+    });
+    socket.on("close", () => resolve(data));
+    socket.on("error", reject);
+  });
+}
+
 function nextMessage(ws: WebSocket): Promise<string> {
   return new Promise((resolve) =>
     ws.addEventListener("message", (ev) => resolve(String(ev.data)), { once: true }),
@@ -66,20 +87,21 @@ describe("WebSocket-Weiterleitung", () => {
 
   it("gibt eine Ablehnung (400) weiter und schließt den Socket", async () => {
     const { proxy } = await setup(true);
-    const response = await new Promise<string>((resolve, reject) => {
-      const socket = net.connect(proxy.port, "127.0.0.1", () =>
-        socket.write(
-          "GET /ws HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n" +
-            "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
-        ),
-      );
-      let data = "";
-      socket.on("data", (chunk) => (data += chunk.toString()));
-      socket.on("close", () => resolve(data));
-      socket.on("error", reject);
-    });
+    const response = await rawUpgrade(proxy.port, "x");
     expect(response).toMatch(/^HTTP\/1\.1 400/);
     expect(response).toContain("bad request");
+  });
+
+  it("schreibt die Origin des Proxys auf evcc um (evcc prüft Origin gegen Host)", async () => {
+    const { proxy } = await setup();
+    const response = await rawUpgrade(proxy.port, "evcc.local", "http://evcc.local");
+    expect(response).toMatch(/^HTTP\/1\.1 101/);
+  });
+
+  it("lässt eine fremde Origin unverändert, sodass evcc sie ablehnt", async () => {
+    const { proxy } = await setup();
+    const response = await rawUpgrade(proxy.port, "evcc.local", "http://attacker.example");
+    expect(response).toMatch(/^HTTP\/1\.1 403/);
   });
 
   it("fährt mit offener Verbindung in unter 5 s herunter", async () => {

@@ -1,5 +1,5 @@
 // Weiterleitung von WebSocket-Upgrades (z. B. /ws) per Socket-Piping
-import type { IncomingMessage } from "node:http";
+import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { Logger } from "../logger.js";
 import { errorMessage } from "../util.js";
@@ -43,7 +43,7 @@ export function forwardUpgrade(
   const upstream = requestModule(target).request(target, {
     method: req.method,
     path: targetPath(target, req.url),
-    headers: { ...req.headers, host: target.host },
+    headers: upgradeHeaders(req, target),
   });
   upstream.on("upgrade", (upRes, upSocket, upHead) => {
     opts.tracker.track(upSocket);
@@ -55,6 +55,22 @@ export function forwardUpgrade(
     endWithStatus(clientSocket, "HTTP/1.1 502 Bad Gateway\r\nconnection: close\r\n\r\n");
   });
   upstream.end();
+}
+
+/**
+ * Header für evcc: Host des Ziels. evcc lehnt WebSockets ab, deren Origin nicht zum Host passt;
+ * eine Origin des Proxys selbst wird deshalb auf evcc umgeschrieben, fremde Origins bleiben
+ * unverändert, damit evcc sie weiterhin abweist.
+ */
+export function upgradeHeaders(req: IncomingMessage, target: URL): IncomingHttpHeaders {
+  const headers: IncomingHttpHeaders = { ...req.headers, host: target.host };
+  if (isProxyOrigin(req.headers.origin, req.headers.host)) headers.origin = target.origin;
+  return headers;
+}
+
+function isProxyOrigin(origin: string | undefined, host: string | undefined): boolean {
+  if (origin === undefined || host === undefined || !URL.canParse(origin)) return false;
+  return new URL(origin).host.toLowerCase() === host.toLowerCase();
 }
 
 interface SocketPair {

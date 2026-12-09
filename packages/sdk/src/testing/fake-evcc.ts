@@ -185,6 +185,10 @@ function upgrade(
     socket.end("HTTP/1.1 400 Bad Request\r\ncontent-length: 11\r\n\r\nbad request");
     return;
   }
+  if (!originMatchesHost(req)) {
+    socket.end("HTTP/1.1 403 Forbidden\r\ncontent-length: 18\r\n\r\norigin not allowed");
+    return;
+  }
   sockets.add(socket);
   socket.on("close", () => sockets.delete(socket));
   socket.on("error", () => socket.destroy());
@@ -201,6 +205,14 @@ function upgrade(
     buffer = Buffer.concat([buffer, chunk]);
     buffer = consumeFrames(buffer, socket);
   });
+}
+
+/** Wie evcc (coder/websocket): eine Origin muss zum Host der Anfrage passen */
+function originMatchesHost(req: IncomingMessage): boolean {
+  const origin = req.headers.origin;
+  if (origin === undefined) return true;
+  if (!URL.canParse(origin)) return false;
+  return new URL(origin).host.toLowerCase() === String(req.headers.host).toLowerCase();
 }
 
 /** Unmaskierter Server-Frame (Payload < 64 KiB) */

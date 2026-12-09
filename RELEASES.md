@@ -2,6 +2,12 @@
 
 Was sich in den einzelnen Versionen von evcc-addons für dich ändert. Installation und Update stehen in der [README](README.md#installation-auf-dem-raspberry-pi).
 
+## 2.2.3 (2026-12-09)
+
+**evcc lädt wieder nach einem evcc-Update.** Neuere evcc-Versionen lehnten die Live-Verbindung über evcc-addons ab. Die Seite blieb schwarz und zeigte „Keine Verbindung zum Server“. Mit 2.2.3 funktioniert evcc wieder wie gewohnt, mitsamt deinen Addons.
+
+**Wichtig:** Weil die evcc-Oberfläche ohne dieses Update nicht lädt, kommst du auch nicht an den Button „Aktualisieren“ auf der Seite „Addons“. Installiere 2.2.3 deshalb von Hand (`sudo apt install ./evcc-addons_2.2.3_all.deb`). Bis dahin erreichst du evcc direkt unter Port 7070 (z. B. `http://evcc.local:7070`), dann aber ohne Addons.
+
 ## 2.2.2 (2026-11-10)
 
 - Der Button „+ Neu“ auf der Seite „Addons“ heißt jetzt „Marketplace“ und öffnet wie bisher „Addon hinzufügen“.
