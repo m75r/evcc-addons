@@ -17,7 +17,7 @@ Browser ──HTTP :80──► evcc-addons (Node ≥ 22)
                        ├─ GET /                     → evcc, Loader-Tag vor </head>
                        ├─ /ws (Upgrade)             → evcc (Socket-Piping)
                        ├─ /addons-static/_core/*    Loader-Bundle
-                       ├─ /addons-static/<id>/*     Dateien installierter Addons
+                       ├─ /addons-static/<id>/*     Dateien aktiver Addons
                        ├─ /addons-api/ext/<id>/*    Server-Teile der Addons (z. B. Tapo-Gateway)
                        ├─ /addons-api/*             Verwaltung
                        └─ alles andere              → evcc :7070 (Host/Origin auf evcc)
@@ -31,7 +31,7 @@ evcc-addons ──HTTPS──► GitHub (nur auf Anforderung eines Admins)
                        └─ github.com/…/releases/download/…            ZIP der Katalogeinträge
 
 Update von evcc-addons aus dem Browser:
-evcc-addons ──► /var/lib/evcc-addons/update/request.json  { id, version }
+evcc-addons ──► /var/lib/evcc-addons-update/request/request.json  { id, version }
                  └─► evcc-addons-update.path ──► evcc-addons-update.service (root, updater.mjs)
                       ├─ api.github.com/…/releases/latest, github.com/…/releases/download/…  .deb + sha256
                       ├─ apt-get install ./evcc-addons_<version>_all.deb  (startet evcc-addons neu)
@@ -62,8 +62,8 @@ Danach läuft der Dienst `evcc-addons` und evcc ist mit Addons unter `http://<pi
 
 - Programm: `/opt/evcc-addons/` (Server `server.mjs`, Updater `updater.mjs` und Loader; Addons gehören nicht zum Paket)
 - Konfiguration: `/etc/evcc-addons/config.json`
-- Daten (installierte Addons, Zustand, Daten der Addons unter `addon-data/<id>/`, Update-Anforderung unter `update/`): `/var/lib/evcc-addons/`
-- Status des Updaters: `/var/lib/evcc-addons-update/` (gehört root)
+- Daten (installierte Addons, Zustand, Daten der Addons unter `addon-data/<id>/`): `/var/lib/evcc-addons/`
+- Status des Updaters: `/var/lib/evcc-addons-update/` (gehört root); darin `request/` für die Anforderung des Proxys (root:evcc-addons, Modus 1730: der Dienst-User darf dort nur Dateien anlegen)
 - Dienst: `evcc-addons.service`, User `evcc-addons`
 - Updater: `evcc-addons-update.path` startet bei Bedarf `evcc-addons-update.service` (root)
 
@@ -162,17 +162,21 @@ Der Katalog im Modal „Addon hinzufügen“ braucht Internetzugang des Pi. Ohne
 
 - Addons laufen mit vollen Rechten im evcc-Fenster und können alles, was die evcc-Oberfläche kann. Nur vertrauenswürdige Addons installieren.
 - Addons mit Server-Teil (z. B. „Tapo-Steckdosen“) laufen zusätzlich im Proxy mit den Rechten des Dienst-Users `evcc-addons`.
+- Der Proxy läuft in einer systemd-Sandbox: nur `/var/lib/evcc-addons` und das Anforderungsverzeichnis des Updaters sind beschreibbar (`ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`), kein Zugriff auf Geräte und Kernel-Einstellungen (`PrivateDevices`, `ProtectKernel*`), Systemaufruf-Filter (`@system-service`), nur IP- und Unix-Sockets, als einzige Capability `CAP_NET_BIND_SERVICE` für Port 80. Der Updater braucht für apt Schreibrechte im System und ist daher nur teilweise gehärtet (`ProtectHome`, `PrivateDevices`, `ProtectKernel*`, nur IP- und Unix-Sockets).
 - Installieren, Umschalten, Einstellungen ändern und Deinstallieren erfordern den evcc-Admin-Login. Geprüft wird serverseitig über `api/auth/status` von evcc.
 - Ist die Authentifizierung in evcc deaktiviert, ist auch die Addon-Verwaltung offen.
-- Schreibende Anfragen fremder Seiten lehnt evcc weiterhin ab; der Proxy schreibt nur seine eigene Origin um.
+- Schreibende Anfragen fremder Seiten lehnt evcc weiterhin ab; der Proxy schreibt nur seine eigene Origin um. Die Verwaltung und `auth.check`/`auth.require` der Server-Teile lehnen fremde Origins ebenfalls ab.
+- Fehlerantworten nennen keine internen Details; diese stehen im Journal (`journalctl -u evcc-addons`).
+- Statische Dateien deaktivierter Addons liefert der Proxy nicht aus, alle statischen Dateien kommen mit `X-Content-Type-Options: nosniff`.
 - Der Proxy greift nur auf Anforderung eines Admins ins Internet zu: `api.github.com` (Liste des Katalogs und neuestes Release von evcc-addons), `raw.githubusercontent.com` (Katalogeinträge) und die Release-Downloads der Katalogeinträge. Das neueste Release fragt er ab, wenn ein angemeldeter Admin die Seite „Addons“ öffnet (höchstens einmal pro Stunde); ohne Login fragt er nie. Die Downloads leiten auf `*.githubusercontent.com` weiter; das ist für Allow-Lists in Firewalls wichtig.
 - Der Proxy lädt nur URLs aus dem Katalog, nie eine URL, die der Browser mitschickt. Jede ZIP wird vor der Installation per sha256 gegen den Katalogeintrag geprüft.
-- Das Update von evcc-addons selbst installiert ein eigener Dienst als root (`evcc-addons-update`), der Proxy behält seine Sandbox. Der Proxy übergibt nur die gewünschte Versionsnummer. Der Updater lädt selbst und prüft: Die Version ist die von `releases/latest` aus `releaseUrl` und neuer als das installierte Paket, die sha256 des `.deb` stimmt mit dem `digest` des Release-Assets überein, Paketname und Version im `.deb` stimmen, und `apt` würde kein anderes Paket ändern. Die Anforderungsdatei liest er ohne Symlinks zu folgen.
+- Vertrauensmodell: Die Prüfsummen schützen den Transport. Die Herkunft hängt am GitHub-Repository: Wer Schreibrechte am Repository oder an den Releases hat, kann Updates und Katalogeinträge ausliefern. Katalogdateien lädt der Proxy nur von `raw.githubusercontent.com` bzw. vom Host der `catalogUrl`.
+- Das Update von evcc-addons selbst installiert ein eigener Dienst als root (`evcc-addons-update`), der Proxy behält seine Sandbox (siehe oben). Der Proxy übergibt nur die gewünschte Versionsnummer. Der Updater lädt selbst und prüft: Die Version ist die von `releases/latest` aus `releaseUrl` und neuer als das installierte Paket, die sha256 des `.deb` stimmt mit dem `digest` des Release-Assets überein, Paketname und Version im `.deb` stimmen, und `apt` würde kein anderes Paket ändern. Die Anforderungsdatei öffnet er mit `O_NOFOLLOW` in einem Verzeichnis, das root gehört; der Proxy darf dort nur Dateien anlegen. Gehört das Verzeichnis nicht root oder ist es für alle beschreibbar, bricht der Updater ab, ohne etwas zu löschen.
 - Ohne Internetzugang bleibt die Installation aus einer ZIP-Datei.
 
 ## Addons verwalten
 
-Die Seite „Addons“ (Menü „Mehr“ → „Addons“, `#/addons`) listet alle installierten Addons mit Version, Beschreibung, Aktiv-Zustand und eventuellen Startfehlern. Neben dem Titel steht in Grau die laufende Version von evcc-addons (z. B. „Addons v1.0.0“). Lesen ist ohne Anmeldung möglich, Ändern nur mit dem Admin-Login von evcc.
+Die Seite „Addons“ (Menü „Mehr“ → „Addons“, `#/addons`) listet alle installierten Addons mit Version, Beschreibung, Aktiv-Zustand und eventuellen Startfehlern. Neben dem Titel steht in Grau die laufende Version von evcc-addons (z. B. „Addons v1.0.0“). Lesen ist ohne Anmeldung möglich, Ändern nur mit dem Admin-Login von evcc. Ausnahme: Startfehler meldet der Loader ohne Login (`POST /addons-api/addons/<id>/status`, nur von der eigenen Origin und als JSON).
 
 - **Update von evcc-addons:** Angemeldete Admins sehen neben der Version das Badge „Update verfügbar“, sobald es auf GitHub ein neueres Release gibt (`releaseUrl`). Badge und Versionsnummer öffnen das Popup „evcc-addons aktualisieren“ mit installierter und verfügbarer Version, Veröffentlichungsdatum und dem Link „Versionshinweise auf GitHub“. „Jetzt prüfen“ fragt GitHub sofort neu. Ohne neuere Version meldet das Popup „evcc-addons ist aktuell“, bei einem Fehler (z. B. Abruflimit von GitHub, kein Internet) „Prüfung fehlgeschlagen: …“ und zeigt kein Badge. Wo die automatische Installation nicht verfügbar ist, zeigt das Popup den Link „Paket herunterladen“ und den Befehl `sudo apt install ./evcc-addons_<version>_all.deb` für den Pi.
 

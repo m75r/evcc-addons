@@ -1,13 +1,14 @@
 // Ablage installierter Addons: <dataDir>/addons/<id>/…, <dataDir>/state.json und Datenordner
 import type { AddonManifest, SettingValues } from "@evcc-addons/sdk";
+import { HttpError, isRecord, isValidAddonId, parseManifest } from "@evcc-addons/sdk/internal";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { writeAtomic } from "../fs.js";
 import type { Logger } from "../logger.js";
-import { errorMessage, isRecord } from "../util.js";
+import { errorMessage } from "../util.js";
 import { addonDataRoot, hasAddonData, removeAddonData } from "./addon-data.js";
 import { AddonError } from "./errors.js";
-import { isValidAddonId, parseManifest } from "./manifest.js";
 import { MANIFEST_FILE, readAddonZip, type PackageLimits } from "./package.js";
 import { keepValidValues, resolveSettingValues, validateSettingValues } from "./settings.js";
 import type { StatusRegistry } from "./status.js";
@@ -107,7 +108,7 @@ export class AddonStore {
       try {
         return await this.doSetSettings(id, values);
       } catch (err) {
-        if (err instanceof AddonError) throw err;
+        if (err instanceof HttpError) throw err;
         throw new Error(`Einstellungen von ${id} nicht gespeichert: ${errorMessage(err)}`, {
           cause: err,
         });
@@ -145,16 +146,7 @@ export class AddonStore {
     if (opts.expect) assertExpected(pkg.manifest, opts.expect);
     const { id } = pkg.manifest;
     const previous = await this.findPrevious(id);
-    const tmpDir = join(this.addonsDir, `.tmp-${id}-${randomSuffix()}`);
-    try {
-      await this.writeFiles(tmpDir, pkg.files);
-      await this.swapIn(tmpDir, join(this.addonsDir, id));
-    } catch (err) {
-      await rm(tmpDir, { recursive: true, force: true });
-      throw new Error(`Installation von ${id} fehlgeschlagen: ${errorMessage(err)}`, {
-        cause: err,
-      });
-    }
+    await this.placeFiles(id, pkg.files);
     const enabled = previous?.enabled ?? true;
     const installedAt = (this.opts.now?.() ?? new Date()).toISOString();
     const entry = await this.mergeEntry(id, (prev) => ({ ...prev, enabled, installedAt }));
@@ -163,6 +155,20 @@ export class AddonStore {
       addon: await this.installed(pkg.manifest, entry),
       previousVersion: previous?.manifest.version ?? null,
     };
+  }
+
+  /** Schreibt die Dateien in ein temporäres Verzeichnis und tauscht es gegen das bisherige */
+  private async placeFiles(id: string, files: Map<string, Uint8Array>): Promise<void> {
+    const tmpDir = join(this.addonsDir, `.tmp-${id}-${randomSuffix()}`);
+    try {
+      await this.writeFiles(tmpDir, files);
+      await this.swapIn(tmpDir, join(this.addonsDir, id));
+    } catch (err) {
+      await rm(tmpDir, { recursive: true, force: true });
+      throw new Error(`Installation von ${id} fehlgeschlagen: ${errorMessage(err)}`, {
+        cause: err,
+      });
+    }
   }
 
   /** Mischt mit den roh gespeicherten Werten, damit Defaults nie in state.json landen */
@@ -204,7 +210,7 @@ export class AddonStore {
     try {
       return await this.get(id);
     } catch (err) {
-      if (err instanceof AddonError && err.code === "not-found") return null;
+      if (err instanceof HttpError && err.code === "not-found") return null;
       this.opts.logger.warn("previous addon unreadable", { id, error: errorMessage(err) });
       return null;
     }
@@ -275,14 +281,12 @@ export class AddonStore {
     }
   }
 
-  /** Schreibt state.json atomar (tmp-Datei + rename) */
+  /** Schreibt state.json atomar über `writeAtomic` (räumt die Temp-Datei bei Fehlern auf) */
   private async updateState(change: (state: StoreState) => unknown): Promise<void> {
     const state = await this.readState();
     change(state);
-    await mkdir(dirname(this.statePath), { recursive: true });
-    const tmp = `${this.statePath}.tmp-${randomSuffix()}`;
-    await this.write(tmp, JSON.stringify(state, null, 2) + "\n");
-    await rename(tmp, this.statePath);
+    const content = JSON.stringify(state, null, 2) + "\n";
+    await writeAtomic(dirname(this.statePath), basename(this.statePath), content, 0o755);
   }
 
   /** Schreibende Aktionen laufen nacheinander, damit state.json konsistent bleibt */

@@ -2,7 +2,7 @@
 import type { ManagerDialogContext } from "@evcc-addons/sdk";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { localize, t } from "../i18n.js";
-import { errorText } from "../page/host.js";
+import { describeError } from "../page/host.js";
 import type { ManagerDialogEntry } from "./dialogs.js";
 import { Modal } from "./Modal.js";
 
@@ -28,7 +28,7 @@ function useDialogContent(props: AddonDialogProps, setError: (message: string) =
     try {
       cleanup = entry.def.mount(el, dialogContext(props));
     } catch (err) {
-      setError(errorText(err));
+      setError(describeError(err));
       entry.onError(err);
       return;
     }
@@ -73,12 +73,16 @@ export function AddonDialog(props: AddonDialogProps) {
       size="lg"
       onClose={props.onClose}
     >
-      {error && (
-        <div class="text-danger small" data-testid="addon-dialog-error">
-          ⚠ {t("manager.dialog.mountError", locale, { message: error })}
-        </div>
-      )}
+      {error && <DialogError locale={locale} message={error} />}
       <div ref={content} data-testid={`addon-dialog-content-${addonId}`} />
     </Modal>
+  );
+}
+
+function DialogError({ locale, message }: { locale: string; message: string }) {
+  return (
+    <div class="text-danger small" data-testid="addon-dialog-error">
+      ⚠ {t("manager.dialog.mountError", locale, { message })}
+    </div>
   );
 }

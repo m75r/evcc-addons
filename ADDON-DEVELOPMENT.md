@@ -16,7 +16,7 @@ Liegen alle Dateien in einem gemeinsamen Ordner (z. B. `hello/addon.json`), wird
 
 Grenzen: höchstens 10 MB entpackt (`maxUploadBytes` in `config.json`) und 500 Dateien. Pfade mit `..`, absolute Pfade, Backslashes und Laufwerksbuchstaben werden abgelehnt.
 
-Die Dateien eines Addons liefert der Proxy unter `/addons-static/<id>/<pfad>` aus.
+Die Dateien eines aktiven Addons liefert der Proxy unter `/addons-static/<id>/<pfad>` aus (mit `X-Content-Type-Options: nosniff`); für deaktivierte Addons antwortet er 404.
 
 ## `addon.json`
 
@@ -250,21 +250,21 @@ export const activateServer: ServerActivateFn = (server) => {
 
 `ServerApi`:
 
-| Feld                               | Beschreibung                                                                                                               |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `id`, `version`                    | aus dem Manifest                                                                                                           |
-| `dataDir`                          | eigener Datenordner `<dataDir>/addon-data/<id>/` (Rechte 0700)                                                             |
-| `evccUrl`                          | Basis-URL von evcc aus der Konfiguration des Proxys, z. B. `http://127.0.0.1:7070`                                         |
-| `logger`                           | `debug`/`info`/`warn`/`error(msg, fields?)`, logfmt im Journal des Proxys, jede Zeile mit `addon=<id>`                     |
-| `settings`                         | `get(key)`, `all()`, `onChange(cb)` wie im Browser; `onChange` meldet jedes Speichern auf der Seite „Addons“               |
-| `route(method, pattern, handler)`  | Route unter `/addons-api/ext/<id>`. `pattern` prüft den Sub-Pfad (`/` ohne Sub-Pfad), Gruppen kommen dekodiert in `params` |
-| `auth.check(req)`                  | `true`, wenn die Anfrage von einem angemeldeten evcc-Admin stammt                                                          |
-| `auth.require(req)`                | wirft sonst einen Fehler, den die Plattform mit 401/403/502 beantwortet                                                    |
-| `http.readJson(req, limit)`        | liest einen JSON-Body bis `limit` Bytes (sonst 413, ungültiges JSON 400)                                                   |
-| `http.sendJson(res, status, body)` | JSON-Antwort mit `cache-control: no-store`                                                                                 |
-| `httpError(status, code, message)` | Fehler zum Werfen; die Plattform antwortet mit `status` und `{ "error": { "code", "message" } }`                           |
+| Feld                               | Beschreibung                                                                                                                    |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `id`, `version`                    | aus dem Manifest                                                                                                                |
+| `dataDir`                          | eigener Datenordner `<dataDir>/addon-data/<id>/` (Rechte 0700)                                                                  |
+| `evccUrl`                          | Basis-URL von evcc aus der Konfiguration des Proxys, z. B. `http://127.0.0.1:7070`                                              |
+| `logger`                           | `debug`/`info`/`warn`/`error(msg, fields?)`, logfmt im Journal des Proxys, jede Zeile mit `addon=<id>`                          |
+| `settings`                         | `get(key)`, `all()`, `onChange(cb)` wie im Browser; `onChange` meldet jedes Speichern auf der Seite „Addons“                    |
+| `route(method, pattern, handler)`  | Route unter `/addons-api/ext/<id>`. `pattern` prüft den Sub-Pfad (`/` ohne Sub-Pfad), Gruppen kommen dekodiert in `params`      |
+| `auth.check(req)`                  | `true`, wenn die Anfrage von einem angemeldeten evcc-Admin stammt und eine gesetzte Origin zur Seite passt (wie `auth.require`) |
+| `auth.require(req)`                | wirft sonst einen Fehler, den die Plattform beantwortet: 403 `origin-mismatch` bei fremder Origin, sonst 401/403/502            |
+| `http.readJson(req, limit)`        | liest einen JSON-Body bis `limit` Bytes (sonst 413, ungültiges JSON 400)                                                        |
+| `http.sendJson(res, status, body)` | JSON-Antwort mit `cache-control: no-store`                                                                                      |
+| `httpError(status, code, message)` | Fehler zum Werfen; die Plattform antwortet mit `status` und `{ "error": { "code", "message" } }`                                |
 
-Routen und Methoden: `GET`, `POST`, `PUT`, `PATCH` und `DELETE`. Passt der Pfad, aber nicht die Methode, kommt 405, sonst 404. Ein Handler, der etwas anderes als `httpError` wirft, ergibt 500. Der Proxy läuft weiter.
+Routen und Methoden: `GET`, `POST`, `PUT`, `PATCH` und `DELETE`. Passt der Pfad, aber nicht die Methode, kommt 405, sonst 404. Ein Handler, der etwas anderes als `httpError` wirft, ergibt 500 `internal` mit der Meldung „Interner Fehler im Addon <id>, Details im Log von evcc-addons“; die Ausnahmemeldung steht nur im Log, weil sie Adressen oder Tokens enthalten kann. Der Proxy läuft weiter.
 
 Im Browser ruft das Addon seine Routen mit `api.serverApi(path, init?)` auf. Andere Programme, z. B. evcc selbst, erreichen sie unter `http://<proxy>/addons-api/ext/<id>/…`. Ohne `auth.require` ist eine Route für jeden lesbar, der den Proxy erreicht. In Logs schreibt der Proxy nur `/addons-api/ext/<id>/***`, damit Tokens in Pfaden nicht im Journal landen.
 
@@ -334,17 +334,17 @@ Ein Update der Plattform heißt: URL tauschen. Assets eines Releases werden nie 
 
 Inhalt des SDK:
 
-| Export                                | Inhalt                                                                                                                                                                                    |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@evcc-addons/sdk`                    | Typen der Browser-API (`ActivateFn`, `AddonApi`, …), `ADDON_API_VERSION`, `SUPPORTED_API_VERSIONS`                                                                                        |
-| `@evcc-addons/sdk/server`             | Typen des Server-Teils (`ServerActivateFn`, `ServerApi`, …)                                                                                                                               |
-| `@evcc-addons/sdk/vitest`             | `cssAsText()`: CSS-Importe als Text wie beim Bauen                                                                                                                                        |
-| `@evcc-addons/sdk/testing/harness`    | `createTestServerApi({ admin, settings, dataDir, evccUrl })` für Unit-Tests von Server-Teilen, `createTestLogger()`                                                                       |
-| `@evcc-addons/sdk/testing/fake-evcc`  | `startFakeEvcc()`: minimaler evcc mit Login, Ladepunkten, Verbrauchern und WebSocket; prüft bei schreibenden Anfragen `Origin`/`Sec-Fetch-Site` wie evcc ab 0.320.0 (fremde Origin → 403) |
-| `@evcc-addons/sdk/testing/server`     | `startTestProxy`, `installAddons`, `resetAddons` (CLI `install`, Daten unter `e2e/.data`)                                                                                                 |
-| `@evcc-addons/sdk/testing/playwright` | `e2eWebServers(…)`, `login`, `openEvcc`, `openMoreMenu`, `uploadZip`, `installViaUi`, `setAdminPassword`, `ADMIN_PASSWORD`                                                                |
-| `testing/compose.yml`                 | evcc in Docker (`EVCC_CONFIG`, `EVCC_IMAGE`), von `e2eWebServers` genutzt                                                                                                                 |
-| `evcc-addon` (bin)                    | CLI zum Bauen, siehe [Bauen und Packen](#bauen-und-packen)                                                                                                                                |
+| Export                                | Inhalt                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@evcc-addons/sdk`                    | Typen der Browser-API (`ActivateFn`, `AddonApi`, …), `ADDON_API_VERSION`, `SUPPORTED_API_VERSIONS`                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `@evcc-addons/sdk/server`             | Typen des Server-Teils (`ServerActivateFn`, `ServerApi`, …)                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `@evcc-addons/sdk/vitest`             | `cssAsText()`: CSS-Importe als Text wie beim Bauen                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `@evcc-addons/sdk/testing/harness`    | `createTestServerApi({ admin, settings, dataDir, evccUrl })` für Unit-Tests von Server-Teilen, `request(method, path, body?, headers?)`, `createTestLogger()`; verhält sich wie der Proxy: prüft Routen (Methoden, ohne Flags `g`/`y`), isoliert Fehler von Settings-Listenern, 413 vor dem Lesen zu großer Bodies, 500 `internal` ohne Ausnahmemeldung (die steht in `logs`), `auth.check`/`auth.require` mit Origin-Prüfung (z. B. `headers: { origin: "http://evil.example" }` → `false` bzw. 403) |
+| `@evcc-addons/sdk/testing/fake-evcc`  | `startFakeEvcc()`: minimaler evcc mit Login, Ladepunkten, Verbrauchern und WebSocket; prüft bei schreibenden Anfragen `Origin`/`Sec-Fetch-Site` wie evcc ab 0.320.0 (fremde Origin → 403)                                                                                                                                                                                                                                                                                                             |
+| `@evcc-addons/sdk/testing/server`     | `startTestProxy`, `installAddons`, `resetAddons` (CLI `install`, Daten unter `e2e/.data`)                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `@evcc-addons/sdk/testing/playwright` | `e2eWebServers(…)`, `login`, `openEvcc`, `openMoreMenu`, `uploadZip`, `installViaUi`, `setAdminPassword`, `ADMIN_PASSWORD`                                                                                                                                                                                                                                                                                                                                                                            |
+| `testing/compose.yml`                 | evcc in Docker (`EVCC_CONFIG`, `EVCC_IMAGE`), von `e2eWebServers` genutzt                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `evcc-addon` (bin)                    | CLI zum Bauen, siehe [Bauen und Packen](#bauen-und-packen)                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 `vitest.config.ts`:
 
@@ -400,6 +400,8 @@ evcc-addon build <dir> --out <ordner>   # anderer Ausgabeordner
 evcc-addon build --version 0.2.0        # Version im gepackten Manifest überschreiben
 evcc-addon build --legal-dir <ordner>   # LICENSE und THIRD_PARTY_NOTICES.md aus einem anderen Ordner (z. B. für Test-Fixtures)
 ```
+
+Vor dem Bündeln prüft `evcc-addon build` die `addon.json` (nach `--version`) wie der Proxy bei der Installation und bricht bei Fehlern mit derselben Meldung ab.
 
 Das CLI bündelt `src/index.tsx`, `src/index.ts` oder `src/index.js` mit esbuild (ESM, JSX für Preact, CSS-Importe als Text). Jedes Addon bündelt seine Abhängigkeiten (z. B. Preact) selbst.
 

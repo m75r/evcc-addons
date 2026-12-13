@@ -1,4 +1,5 @@
 // Prüfung des evcc-Admin-Logins über GET <evcc>/api/auth/status (der Proxy speichert keine Geheimnisse)
+import { originMatches, originMismatchMessage } from "@evcc-addons/sdk/internal";
 import type { IncomingMessage } from "node:http";
 import { AddonError, type AddonErrorCode } from "../addons/errors.js";
 import { errorMessage } from "../util.js";
@@ -67,20 +68,18 @@ export const AUTH_MESSAGES: Record<AuthFailure, string> = {
 
 /** Ist ein Origin-Header gesetzt, muss sein Host zum Host der Anfrage passen */
 export function checkOrigin(req: Pick<IncomingMessage, "headers">): void {
-  const origin = req.headers.origin;
-  if (origin === undefined) return;
-  if (hostOf(origin) !== req.headers.host) {
-    throw new AddonError("origin-mismatch", `Origin ${origin} passt nicht zu ${req.headers.host}`);
+  if (!originMatches(req.headers)) {
+    throw new AddonError("origin-mismatch", originMismatchMessage(req.headers));
   }
 }
 
-/** Host einer Origin; ungültige Werte (z. B. "null") ergeben null und damit keine Übereinstimmung */
-function hostOf(origin: string): string | null {
-  try {
-    return new URL(origin).host;
-  } catch {
-    return null;
-  }
+/** true nur bei passender Origin und angemeldetem Admin; fremde Origin fragt evcc gar nicht erst */
+export async function isAdminRequest(
+  req: Pick<IncomingMessage, "headers">,
+  evccUrl: string,
+): Promise<boolean> {
+  if (!originMatches(req.headers)) return false;
+  return (await checkAdmin(req, evccUrl)).ok;
 }
 
 /** Wirft den passenden AddonError, wenn die Anfrage nicht von einem angemeldeten Admin stammt */

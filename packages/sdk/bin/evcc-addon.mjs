@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // CLI für Addon-Repos: `evcc-addon build [dir] [--out <dir>] [--version <x.y.z>] [--legal-dir <dir>]`
 // Bündelt den Browser-Teil (src/index.*) und optional den Server-Teil (src/server.* → server.mjs),
-// packt beides mit addon.json, LICENSE und THIRD_PARTY_NOTICES.md als <out>/<id>-<version>.zip
+// packt beides mit addon.json, LICENSE und THIRD_PARTY_NOTICES.md als <out>/<id>-<version>.zip.
+// Vorher prüft es addon.json wie der Proxy bei der Installation.
+import { parseManifest } from "@evcc-addons/sdk/internal";
 import { build } from "esbuild";
 import { strToU8, zipSync } from "fflate";
 import { existsSync, realpathSync } from "node:fs";
@@ -100,13 +102,25 @@ async function readManifest(dir) {
   }
 }
 
+/** Prüft addon.json wie der Proxy; die ZIP enthält weiter das Manifest des Addons */
+function assertManifest(manifest) {
+  try {
+    parseManifest(manifest);
+  } catch (err) {
+    throw new Error(`addon.json ungültig: ${err instanceof Error ? err.message : err}`, {
+      cause: err,
+    });
+  }
+}
+
 /** `legalDir`: Herkunft von LICENSE und THIRD_PARTY_NOTICES.md, Standard das Addon-Verzeichnis */
 export async function buildAddon({ dir, out, version, legalDir = dir }) {
   const manifest = await readManifest(dir);
   if (version) manifest.version = version;
+  if (findSource(dir, SERVER_CANDIDATES)) manifest.server = SERVER_FILE;
+  assertManifest(manifest);
   const banner = legalBanner(`evcc-addons addon ${manifest.id}`);
   const server = await bundleServer(dir, banner);
-  if (server) manifest.server = SERVER_FILE;
   const zip = zipSync({
     "addon.json": strToU8(JSON.stringify(manifest, null, 2) + "\n"),
     [manifest.entry]: await bundle(dir, banner),

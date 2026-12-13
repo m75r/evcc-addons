@@ -1,5 +1,6 @@
 // Baut alles, stellt dist/package/opt zusammen, erzeugt mit nfpm (Docker) das .deb-Paket und packt das SDK
 // (dist/evcc-addons-sdk-<version>.tgz). Addons gehören nicht ins Paket, sie haben eigene Releases.
+import { debAssetName } from "@evcc-addons/sdk/internal";
 import { execFileSync } from "node:child_process";
 import { copyFile, mkdir, readFile, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -34,10 +35,23 @@ function packSdk() {
   run("npm", ["pack", "-w", "@evcc-addons/sdk", "--pack-destination", "dist/"]);
 }
 
-function buildDeb(version) {
+/** nfpm-Aufruf im Container: Konfiguration aus packaging/, Ergebnis nach dist/ */
+const NFPM_ARGS = [
+  "goreleaser/nfpm",
+  "package",
+  "--config",
+  "packaging/nfpm.yaml",
+  "--packager",
+  "deb",
+  "--target",
+  "dist/",
+];
+
+/** Docker-Argumente: als aktueller User, damit dist/ nicht root gehört */
+function dockerArgs(version) {
   const uid = process.getuid?.() ?? 0;
   const gid = process.getgid?.() ?? 0;
-  run("docker", [
+  return [
     "run",
     "--rm",
     "--user",
@@ -48,15 +62,11 @@ function buildDeb(version) {
     `${root}:/work`,
     "-w",
     "/work",
-    "goreleaser/nfpm",
-    "package",
-    "--config",
-    "packaging/nfpm.yaml",
-    "--packager",
-    "deb",
-    "--target",
-    "dist/",
-  ]);
+  ];
+}
+
+function buildDeb(version) {
+  run("docker", [...dockerArgs(version), ...NFPM_ARGS]);
 }
 
 try {
@@ -65,7 +75,7 @@ try {
   await stageFiles();
   buildDeb(version);
   packSdk();
-  process.stdout.write(`${join(root, "dist", `evcc-addons_${version}_all.deb`)}\n`);
+  process.stdout.write(`${join(root, "dist", debAssetName(version))}\n`);
   process.stdout.write(`${join(root, "dist", `evcc-addons-sdk-${version}.tgz`)}\n`);
 } catch (err) {
   process.stderr.write(`Paketbau fehlgeschlagen: ${err instanceof Error ? err.message : err}\n`);

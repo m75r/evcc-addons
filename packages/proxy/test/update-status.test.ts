@@ -1,3 +1,4 @@
+import type { UpdateStatus } from "@evcc-addons/sdk/internal";
 import { lstat, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -5,7 +6,6 @@ import {
   parseUpdateRequest,
   parseUpdateStatus,
   writeUpdateStatus,
-  type UpdateStatus,
 } from "../src/platform/update-status.js";
 import { tempDir } from "./helpers.js";
 

@@ -1,5 +1,6 @@
 // Einstieg updater.mjs, gestartet als root von evcc-addons-update.service (ausgelöst über die Path-Unit)
-// Aufruf: node updater.mjs [--config /etc/evcc-addons/config.json]; Status unter $STATE_DIRECTORY
+// Aufruf: node updater.mjs [--config /etc/evcc-addons/config.json]; Anforderung unter UPDATE_REQUEST_DIR
+// (root-eigen, unabhängig von $STATE_DIRECTORY), Status unter $STATE_DIRECTORY
 import { tmpdir } from "node:os";
 import { parseArgs } from "node:util";
 import { loadConfig } from "../config.js";

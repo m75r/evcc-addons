@@ -121,9 +121,9 @@ function evccServer(opts: E2eOptions): E2eWebServer {
   };
 }
 
-function proxyServer(opts: E2eOptions): E2eWebServer {
-  const script = resolve(dirname(fileURLToPath(import.meta.url)), "start-proxy.js");
-  const env = {
+/** Umgebung für start-proxy.js: Wurzel, Seed-ZIPs und optionale URLs */
+function proxyEnv(opts: E2eOptions): Record<string, string> {
+  return {
     ...stringEnv(),
     EVCC_ADDONS_TEST_ROOT: opts.root,
     EVCC_ADDONS_TEST_ZIPS: JSON.stringify(opts.zips ?? []),
@@ -131,13 +131,17 @@ function proxyServer(opts: E2eOptions): E2eWebServer {
     ...(opts.catalogUrl ? { EVCC_ADDONS_TEST_CATALOG_URL: opts.catalogUrl } : {}),
     ...(opts.releaseUrl ? { EVCC_ADDONS_TEST_RELEASE_URL: opts.releaseUrl } : {}),
   };
+}
+
+function proxyServer(opts: E2eOptions): E2eWebServer {
+  const script = resolve(dirname(fileURLToPath(import.meta.url)), "start-proxy.js");
   return {
     command: `node "${script}"`,
     cwd: opts.root,
     url: `http://127.0.0.1:${PROXY_PORT}/addons-api/health`,
     timeout: 60_000,
     reuseExistingServer: false,
-    env,
+    env: proxyEnv(opts),
     stdout: "pipe",
     stderr: "pipe",
   };

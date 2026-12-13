@@ -2,11 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   absoluteLinks,
   addonRepoNames,
-  compareVersions,
-  debFileName,
   parseOptions,
   pendingTags,
   releaseSection,
+  remoteCheckError,
   repoSlug,
   sdkVersionOf,
   withSdkVersion,
@@ -36,14 +35,7 @@ describe("parseOptions", () => {
   });
 });
 
-describe("Versionen und offene Tags", () => {
-  it("vergleicht nach semver", () => {
-    expect(compareVersions("2.10.0", "2.9.0")).toBe(1);
-    expect(compareVersions("2.2.0", "2.2.0")).toBe(0);
-    expect(compareVersions("2.2.0-rc.1", "2.2.0")).toBe(-1);
-    expect(compareVersions("2.2.0-rc.10", "2.2.0-rc.2")).toBe(1);
-  });
-
+describe("offene Tags", () => {
   it("liefert Tags nach dem neuesten Release bis HEAD, aufsteigend", () => {
     const tags = ["1.0.0", "2.1.0", "2.2.1", "2.2.0", "2.3.0", "kein-tag"];
     expect(pendingTags(tags, "2.1.0", "2.2.1")).toEqual(["2.2.0", "2.2.1"]);
@@ -115,6 +107,31 @@ describe("SDK-URL in den Addon-Repos", () => {
   });
 });
 
+describe("remoteCheckError", () => {
+  const gitError = (status, message) =>
+    new Error(message, { cause: Object.assign(new Error("exec"), { status }) });
+
+  it("meldet bei Exit-Code 1 fehlende Commits und behält die Ursache", () => {
+    const err = gitError(1, "git merge-base fehlgeschlagen: Exit-Code 1");
+    const result = remoteCheckError(err);
+    expect(result.message).toBe("origin/main enthält Commits, die lokal fehlen (erst pullen)");
+    expect(result.cause).toBe(err);
+  });
+
+  it("gibt andere git-Fehler mit Kontext weiter", () => {
+    const err = gitError(128, "fatal: Not a valid object name origin/main");
+    const result = remoteCheckError(err);
+    expect(result.message).toMatch(/^Abgleich mit origin\/main: /);
+    expect(result.message).toContain("fatal: Not a valid object name origin/main");
+    expect(result.cause).toBe(err);
+  });
+
+  it("kommt mit Fehlern ohne cause aus", () => {
+    const result = remoteCheckError(new Error("kaputt"));
+    expect(result.message).toBe("Abgleich mit origin/main: kaputt");
+  });
+});
+
 describe("Namen und Slugs", () => {
   it("liest die Addon-Repos aus den Katalogeinträgen", () => {
     const yaml = (repo) => `id: x\nhomepage: https://github.com/m75r/${repo}\nversion: 1.0.0\n`;
@@ -132,9 +149,5 @@ describe("Namen und Slugs", () => {
     expect(repoSlug("https://github.com/m75r/evcc-addons.git")).toBe("m75r/evcc-addons");
     expect(repoSlug("git@github.com:m75r/evcc-addons.git")).toBe("m75r/evcc-addons");
     expect(() => repoSlug("https://gitlab.com/x/y")).toThrow("kein GitHub-Repo");
-  });
-
-  it("schreibt Vorabversionen im Dateinamen des .deb wie nfpm", () => {
-    expect(debFileName("2.2.0-rc.1")).toBe("evcc-addons_2.2.0~rc.1_all.deb");
   });
 });

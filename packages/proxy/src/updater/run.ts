@@ -1,29 +1,38 @@
 // Ablauf des Root-Updaters: Anforderung lesen, Release prüfen, .deb laden und prüfen, mit apt installieren.
 // Der Proxy übergibt nur eine Version; URL und Prüfsumme holt der Updater selbst bei GitHub.
+import {
+  HttpError,
+  PACKAGE_NAME,
+  VERSION_PATTERN,
+  compareVersions,
+  debAssetName,
+} from "@evcc-addons/sdk/internal";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { AddonError } from "../addons/errors.js";
-import { VERSION_PATTERN } from "../addons/manifest.js";
-import { compareVersions } from "../addons/version.js";
 import { fetchBytes } from "../catalog/http.js";
 import { verifySha256 } from "../catalog/install.js";
 import type { ProxyConfig } from "../config.js";
 import type { Logger } from "../logger.js";
-import { debAssetName, fetchLatestRelease } from "../platform/release.js";
+import { fetchLatestRelease } from "../platform/release.js";
 import {
+  UPDATE_REQUEST_DIR,
   UPDATE_REQUEST_FILE,
   writeUpdateStatus,
   type UpdateRequest,
   type UpdateState,
 } from "../platform/update-status.js";
 import { errorMessage } from "../util.js";
-import { PACKAGE_NAME, debianToSemver, type DpkgTools } from "./dpkg.js";
+import { debianToSemver, type DpkgTools } from "./dpkg.js";
 import { takeRequest, type TakenRequest } from "./request.js";
 
 export interface UpdaterDeps {
   config: ProxyConfig;
   /** Verzeichnis der status.json (StateDirectory) */
   statusDir: string;
+  /** Anforderungsverzeichnis, Standard UPDATE_REQUEST_DIR (wie im Proxy); austauschbar für Tests */
+  requestDir?: string;
+  /** Erwarteter Eigentümer des Anforderungsverzeichnisses, Standard 0 (root); austauschbar für Tests */
+  requestOwnerUid?: number;
   logger: Logger;
   dpkg: DpkgTools;
   fetch?: typeof fetch;
@@ -60,7 +69,8 @@ export async function runUpdate(deps: UpdaterDeps): Promise<boolean> {
 
 async function readRequest(deps: UpdaterDeps): Promise<TakenRequest> {
   try {
-    return await takeRequest(join(deps.config.dataDir, UPDATE_REQUEST_FILE));
+    const file = join(deps.requestDir ?? UPDATE_REQUEST_DIR, UPDATE_REQUEST_FILE);
+    return await takeRequest(file, { ownerUid: deps.requestOwnerUid });
   } catch (err) {
     return { invalid: errorMessage(err) };
   }
@@ -150,7 +160,7 @@ async function download(run: Run, deb: { url: string; sha256: string }): Promise
       fetch: deps.fetch,
     });
   } catch (err) {
-    if (!(err instanceof AddonError)) throw err;
+    if (!(err instanceof HttpError)) throw err;
     throw new Error(`Download von ${name} fehlgeschlagen: ${err.message}`, { cause: err });
   }
   verifySha256(bytes, deb.sha256, name);

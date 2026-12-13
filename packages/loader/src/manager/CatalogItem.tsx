@@ -1,10 +1,10 @@
 // Eintrag im Modal „Addon hinzufügen“: Name, Version, Beschreibung, Zustand und Installations-Button
-import type { CatalogEntry } from "../addons-client.js";
+import type { CatalogEntryDto } from "@evcc-addons/sdk/internal";
 import { localize, t, type MessageKey } from "../i18n.js";
 import type { InstallFeedback } from "./InstallForm.js";
 
 export interface CatalogItemProps {
-  entry: CatalogEntry;
+  entry: CatalogEntryDto;
   locale: string;
   /** Alle Installations-Buttons gesperrt (Installation oder Upload läuft) */
   disabled: boolean;
@@ -16,22 +16,11 @@ export interface CatalogItemProps {
 
 export function CatalogItem(props: CatalogItemProps) {
   const { entry, locale, feedback } = props;
-  const status = statusLine(entry, locale);
   return (
     <div class="evcc-addons-catalog-entry" data-testid={`catalog-entry-${entry.id}`}>
-      <div class="d-flex justify-content-between align-items-baseline gap-2">
-        <strong>{localize(entry.name, locale)}</strong>
-        <span class="text-muted small text-nowrap">v{entry.version}</span>
-      </div>
+      <ItemHeader entry={entry} locale={locale} />
       <div class="text-muted small">{localize(entry.description, locale)}</div>
-      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2">
-        {status && (
-          <span class="small text-muted" data-testid="catalog-status">
-            {status}
-          </span>
-        )}
-        {actionButton(props)}
-      </div>
+      <ItemAction {...props} />
       {feedback && (
         <div
           class={`small mt-2 ${feedback.kind === "success" ? "text-success" : "text-danger"}`}
@@ -44,8 +33,32 @@ export function CatalogItem(props: CatalogItemProps) {
   );
 }
 
+function ItemHeader({ entry, locale }: { entry: CatalogEntryDto; locale: string }) {
+  return (
+    <div class="d-flex justify-content-between align-items-baseline gap-2">
+      <strong>{localize(entry.name, locale)}</strong>
+      <span class="text-muted small text-nowrap">v{entry.version}</span>
+    </div>
+  );
+}
+
+/** Zustand links, Button rechts */
+function ItemAction(props: CatalogItemProps) {
+  const status = statusLine(props.entry, props.locale);
+  return (
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2">
+      {status && (
+        <span class="small text-muted" data-testid="catalog-status">
+          {status}
+        </span>
+      )}
+      {actionButton(props)}
+    </div>
+  );
+}
+
 /** Zustand links unten; bei `available` keiner */
-function statusLine(entry: CatalogEntry, locale: string): string | null {
+function statusLine(entry: CatalogEntryDto, locale: string): string | null {
   switch (entry.status) {
     case "installed":
       return t("catalog.installed", locale);
@@ -59,7 +72,7 @@ function statusLine(entry: CatalogEntry, locale: string): string | null {
   }
 }
 
-const ACTIONS: Partial<Record<CatalogEntry["status"], { label: MessageKey; style: string }>> = {
+const ACTIONS: Partial<Record<CatalogEntryDto["status"], { label: MessageKey; style: string }>> = {
   available: { label: "catalog.install", style: "btn-primary" },
   update: { label: "catalog.update", style: "btn-primary" },
   installed: { label: "catalog.reinstall", style: "btn-outline-secondary" },

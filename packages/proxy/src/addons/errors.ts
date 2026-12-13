@@ -1,4 +1,5 @@
 // Fehler rund um Addons mit stabilem Code für API und Oberfläche
+import { HttpError } from "@evcc-addons/sdk/internal";
 
 export type AddonErrorCode =
   | "zip-slip"
@@ -53,19 +54,12 @@ const STATUS: Partial<Record<AddonErrorCode, number>> = {
   "update-running": 409,
 };
 
-export class AddonError extends Error {
+/** Fehler der Plattform; der HTTP-Status folgt aus dem Code (Validierungsfehler ergeben 400) */
+export class AddonError extends HttpError {
   override name = "AddonError";
+  declare readonly code: AddonErrorCode;
 
-  constructor(
-    readonly code: AddonErrorCode,
-    message: string,
-    readonly details: Record<string, string> = {},
-  ) {
-    super(message);
-  }
-
-  /** HTTP-Status: Validierungsfehler ergeben 400 */
-  get status(): number {
-    return STATUS[this.code] ?? 400;
+  constructor(code: AddonErrorCode, message: string, details: Record<string, string> = {}) {
+    super(STATUS[code] ?? 400, code, message, details);
   }
 }

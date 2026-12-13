@@ -1,6 +1,7 @@
-// Liest und löscht die Anforderung des Proxys (request.json). Die Datei liegt in einem Verzeichnis des
-// Proxy-Users; der Updater läuft als root und folgt daher keinem Symlink und öffnet keine FIFO blockierend.
-import { constants } from "node:fs";
+// Liest und löscht die Anforderung des Proxys (request.json). Das Verzeichnis gehört root (Modus 1730): Der
+// Proxy-User darf darin nur Dateien anlegen, es aber nicht ersetzen. Das prüft der Updater vor dem Lesen und
+// vor dem Löschen; die Datei selbst öffnet er ohne Symlinks zu folgen und ohne eine FIFO blockierend zu öffnen.
+import { constants, type Stats } from "node:fs";
 import { lstat, open, realpath, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 import { parseUpdateRequest, type UpdateRequest } from "../platform/update-status.js";
@@ -8,35 +9,54 @@ import { errorMessage } from "../util.js";
 
 export type TakenRequest = { request: UpdateRequest } | { invalid: string } | null;
 
+export interface TakeOptions {
+  /** Erwarteter Eigentümer des Verzeichnisses, Standard 0 (root); austauschbar für Tests */
+  ownerUid?: number;
+}
+
 const MAX_BYTES = 1024;
 const OPEN_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+const STICKY = 0o1000;
+const OTHERS_WRITE = 0o002;
 
 /**
- * null: keine Anforderung. Sonst wird die Datei in jedem Fall gelöscht (auch Symlink, FIFO, Übergröße,
- * ungültiger Inhalt), damit die Path-Unit nicht erneut auslöst. Meldungen nennen nie den Inhalt.
+ * null: keine Anforderung. Bei vertrauenswürdigem Verzeichnis wird die Datei in jedem Fall gelöscht (auch
+ * Symlink, FIFO, Übergröße, ungültiger Inhalt), damit die Path-Unit nicht erneut auslöst. In einem nicht
+ * vertrauenswürdigen Verzeichnis löscht root nichts. Meldungen nennen nie den Inhalt.
  */
-export async function takeRequest(path: string): Promise<TakenRequest> {
+export async function takeRequest(path: string, opts: TakeOptions = {}): Promise<TakenRequest> {
   const dir = dirname(path);
-  const dirState = await checkDir(dir);
+  const ownerUid = opts.ownerUid ?? 0;
+  const dirState = await checkDir(dir, ownerUid);
   if (dirState === "missing") return null;
   if (dirState !== "ok") return { invalid: dirState };
   const result = await readRequest(path);
   if (result === null) return null;
-  await removeRequest(path, dir);
+  await removeRequest(path, dir, ownerUid);
   return result;
 }
 
 /** "ok", "missing" oder der Grund, warum das Verzeichnis nicht vertrauenswürdig ist */
-async function checkDir(dir: string): Promise<string> {
+async function checkDir(dir: string, ownerUid: number): Promise<string> {
   try {
     const stats = await lstat(dir);
     if (stats.isSymbolicLink() || !stats.isDirectory()) return `${dir} ist kein Verzeichnis`;
+    const unsafe = unsafeDirReason(stats, ownerUid);
+    if (unsafe) return `${dir} ${unsafe}`;
     if ((await realpath(dir)) !== dir) return `${dir} enthält einen Symlink`;
     return "ok";
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return "missing";
     return `${dir} nicht lesbar: ${errorMessage(err)}`;
   }
+}
+
+/** Eigentümer, Sticky-Bit und kein Schreibrecht für andere; null, wenn alles passt */
+function unsafeDirReason(stats: Stats, ownerUid: number): string | null {
+  if (stats.uid !== ownerUid) return `gehört nicht uid ${ownerUid}`;
+  if ((stats.mode & STICKY) === 0) return "hat kein Sticky-Bit";
+  if ((stats.mode & OTHERS_WRITE) !== 0) return "ist für alle beschreibbar";
+  return null;
 }
 
 async function readRequest(path: string): Promise<TakenRequest> {
@@ -74,8 +94,8 @@ async function readHandle(
 }
 
 /** `unlink` folgt keinem Symlink; vorher wird das Verzeichnis erneut geprüft */
-async function removeRequest(path: string, dir: string): Promise<void> {
-  const dirState = await checkDir(dir);
+async function removeRequest(path: string, dir: string, ownerUid: number): Promise<void> {
+  const dirState = await checkDir(dir, ownerUid);
   if (dirState === "missing") return;
   if (dirState !== "ok") throw new Error(`${path} nicht gelöscht: ${dirState}`);
   try {

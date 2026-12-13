@@ -1,12 +1,13 @@
+import type { UpdateStatus } from "@evcc-addons/sdk/internal";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, readdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildConfig } from "../src/config.js";
 import { createLogger } from "../src/logger.js";
-import { parseUpdateStatus, type UpdateStatus } from "../src/platform/update-status.js";
+import { parseUpdateStatus } from "../src/platform/update-status.js";
 import type { DpkgTools } from "../src/updater/dpkg.js";
 import { debianToSemver, parseDebFields, parseSimulation } from "../src/updater/dpkg.js";
 import { runUpdate, type UpdaterDeps } from "../src/updater/run.js";
@@ -20,6 +21,8 @@ const DEB = randomBytes(2048);
 
 let fake: FakeCatalog;
 let dataDir: string;
+/** Anforderungsverzeichnis wie /var/lib/evcc-addons-update/request, hier mit eigener uid */
+let requestDir: string;
 let statusDir: string;
 let tmpDir: string;
 let logs: string[];
@@ -34,6 +37,7 @@ async function realTemp(): Promise<string> {
 beforeEach(async () => {
   fake = await startFakeCatalog();
   dataDir = await realTemp();
+  requestDir = join(await realTemp(), "request");
   statusDir = join(await realTemp(), "state");
   tmpDir = await realTemp();
   logs = [];
@@ -56,13 +60,20 @@ function publish(tag: string, fields: Record<string, unknown> = {}, bytes: Uint8
   fake.set("release.json", JSON.stringify(release));
 }
 
+/** Legt das Verzeichnis wie postinstall.sh an; chmod, weil mkdir das Sticky-Bit über die umask verliert */
+async function makeRequestDir(mode = 0o1730) {
+  await mkdir(requestDir, { recursive: true });
+  await chmod(requestDir, mode);
+}
+
 async function writeRequest(content: string | object = { id: ID, version: "2.2.0" }) {
-  await mkdir(join(dataDir, "update"), { recursive: true });
+  await makeRequestDir();
   const text = typeof content === "string" ? content : JSON.stringify(content);
   await writeFile(requestFile(), text);
 }
 
-const requestFile = () => join(dataDir, "update/request.json");
+const requestFile = () => join(requestDir, "request.json");
+const UID = process.getuid?.() ?? 0;
 
 async function readStatus(): Promise<UpdateStatus | null> {
   try {
@@ -93,7 +104,7 @@ function fakeDpkg(overrides: Partial<DpkgTools> = {}): DpkgTools {
 function deps(dpkg: DpkgTools = fakeDpkg(), extra: Partial<UpdaterDeps> = {}): UpdaterDeps {
   const config = buildConfig({ dataDir, releaseUrl: fake.fileUrl("release.json") }, dataDir);
   const logger = createLogger("info", { out: (l) => logs.push(l), err: (l) => logs.push(l) });
-  return { config, statusDir, tmpDir, logger, dpkg, ...extra };
+  return { config, statusDir, requestDir, requestOwnerUid: UID, tmpDir, logger, dpkg, ...extra };
 }
 
 /** Lauf mit erwartetem Fehler: Rückgabe false, Status failed mit der Meldung */
@@ -133,7 +144,7 @@ describe("runUpdate", () => {
   it("schreibt ohne Anforderung keinen Status", async () => {
     const dpkg = fakeDpkg();
     expect(await runUpdate(deps(dpkg))).toBe(true);
-    await mkdir(join(dataDir, "update"));
+    await makeRequestDir();
     expect(await runUpdate(deps(dpkg))).toBe(true);
     expect(await readStatus()).toBeNull();
     expect(dpkg.installedVersion).not.toHaveBeenCalled();
@@ -150,14 +161,14 @@ describe("runUpdate", () => {
       async () => {
         const secret = join(await realTemp(), "secret.txt");
         await writeFile(secret, '{"id":"0123abcd","version":"2.2.0"} geheim');
-        await mkdir(join(dataDir, "update"), { recursive: true });
+        await makeRequestDir();
         await symlink(secret, requestFile());
       },
     ],
     [
       "FIFO",
       async () => {
-        await mkdir(join(dataDir, "update"), { recursive: true });
+        await makeRequestDir();
         execFileSync("mkfifo", [requestFile()]);
       },
     ],
@@ -174,12 +185,31 @@ describe("runUpdate", () => {
   it("lässt eine Anforderung in einem Verzeichnis-Symlink unangetastet", async () => {
     const elsewhere = await realTemp();
     await writeFile(join(elsewhere, "request.json"), JSON.stringify({ id: ID, version: "2.2.0" }));
-    await symlink(elsewhere, join(dataDir, "update"));
+    await symlink(elsewhere, requestDir);
     expect(await runUpdate(deps())).toBe(false);
     expect(await readStatus()).toBeNull();
     expect(existsSync(join(elsewhere, "request.json"))).toBe(true);
     expect(logs.join("\n")).toContain("ist kein Verzeichnis");
   });
+
+  it.each([
+    ["fremdem Eigentümer", 0o1730, UID + 1, "gehört nicht uid"],
+    ["ohne Sticky-Bit", 0o730, UID, "hat kein Sticky-Bit"],
+    ["Schreibrecht für alle", 0o1732, UID, "ist für alle beschreibbar"],
+  ])(
+    "lässt eine Anforderung in einem Verzeichnis mit %s liegen",
+    async (_l, mode, owner, reason) => {
+      await writeRequest();
+      await chmod(requestDir, mode);
+      expect(await runUpdate(deps(fakeDpkg(), { requestOwnerUid: owner }))).toBe(false);
+      expect(await readStatus()).toBeNull();
+      expect(existsSync(requestFile())).toBe(true);
+      expect(logs.join("\n")).toContain(
+        `level=error msg="update failed" error="${requestDir} ${reason}`,
+      );
+      expect(fake.hits("/files/release.json")).toBe(0);
+    },
+  );
 
   it("lehnt eine andere Version als releases/latest ab", async () => {
     publish("v2.3.0");
@@ -194,7 +224,7 @@ describe("runUpdate", () => {
     const isRc = installed.includes("rc");
     if (isRc) publish("v2.2.0-rc.1");
     const dpkg = fakeDpkg({ installedVersion: () => Promise.resolve(installed) });
-    await mkdir(join(dataDir, "update"), { recursive: true });
+    await makeRequestDir();
     await writeFile(
       requestFile(),
       JSON.stringify({ id: ID, version: isRc ? "2.2.0-rc.1" : "2.2.0" }),

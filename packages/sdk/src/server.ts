@@ -30,11 +30,11 @@ export type ServerHandler = (
 
 export type ServerHttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
-/** Prüfung des evcc-Admin-Logins der Anfrage */
+/** Prüfung des evcc-Admin-Logins der Anfrage; beide prüfen zuerst die Origin (Schutz vor fremden Seiten) */
 export interface ServerAuth {
-  /** true, wenn ein evcc-Admin angemeldet ist */
+  /** true, wenn ein evcc-Admin angemeldet ist und eine gesetzte Origin zur Seite passt */
   check(req: IncomingMessage): Promise<boolean>;
-  /** Wirft einen HTTP-Fehler (401/403/502), wenn kein Admin angemeldet ist */
+  /** Wirft einen HTTP-Fehler: 403 bei fremder Origin, sonst 401/403/502, wenn kein Admin angemeldet ist */
   require(req: IncomingMessage): Promise<void>;
 }
 

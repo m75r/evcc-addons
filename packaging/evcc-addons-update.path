@@ -1,9 +1,9 @@
-# Startet den Root-Updater, sobald der Proxy eine Anforderung ablegt
+# Startet den Root-Updater, sobald der Proxy eine Anforderung ablegt (Verzeichnis root:evcc-addons 1730)
 [Unit]
 Description=evcc addons self-update request
 
 [Path]
-PathExists=/var/lib/evcc-addons/update/request.json
+PathExists=/var/lib/evcc-addons-update/request/request.json
 Unit=evcc-addons-update.service
 
 [Install]

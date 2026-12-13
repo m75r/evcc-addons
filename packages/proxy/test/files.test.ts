@@ -45,6 +45,7 @@ describe("serveFile", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
     expect(res.headers.get("cache-control")).toBe("no-cache");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
     expect(await res.text()).toBe("export {};");
     expect((await fetch(`${base}/style.css`)).headers.get("content-type")).toContain("text/css");
   });

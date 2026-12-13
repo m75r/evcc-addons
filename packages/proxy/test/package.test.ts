@@ -1,6 +1,6 @@
+import { HttpError } from "@evcc-addons/sdk/internal";
 import { strToU8 } from "fflate";
 import { describe, expect, it } from "vitest";
-import { AddonError } from "../src/addons/errors.js";
 import { readAddonZip } from "../src/addons/package.js";
 import { LIMITS, addonZip, manifest, rawZip } from "./zip-fixtures.js";
 
@@ -9,7 +9,7 @@ function codeOf(zip: Uint8Array, limits = LIMITS): string | undefined {
     readAddonZip(zip, limits);
     return undefined;
   } catch (err) {
-    return err instanceof AddonError ? err.code : `other: ${String(err)}`;
+    return err instanceof HttpError ? err.code : `other: ${String(err)}`;
   }
 }
 

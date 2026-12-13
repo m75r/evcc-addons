@@ -1,6 +1,6 @@
 {
   "name": "@evcc-addons/sdk",
-  "version": "2.2.4",
+  "version": "2.2.5",
   "private": true,
   "type": "module",
   "description": "SDK for evcc addons: types, build CLI, test helpers and the platform runtime",
@@ -27,6 +27,16 @@
       "source": "./src/server.ts",
       "types": "./dist/server.d.ts",
       "default": "./dist/server.js"
+    },
+    "./internal": {
+      "source": "./src/internal/index.ts",
+      "types": "./dist/internal/index.d.ts",
+      "default": "./dist/internal/index.js"
+    },
+    "./internal/node": {
+      "source": "./src/internal/node.ts",
+      "types": "./dist/internal/node.d.ts",
+      "default": "./dist/internal/node.js"
     },
     "./vitest": {
       "source": "./src/vitest.ts",

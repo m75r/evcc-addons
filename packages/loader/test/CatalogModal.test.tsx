@@ -1,17 +1,12 @@
+import type { AddonDto, CatalogEntryDto, InstallDto } from "@evcc-addons/sdk/internal";
 import { render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  ApiError,
-  type AddonInfo,
-  type CatalogEntry,
-  type InstallResponse,
-  type ManagerClient,
-} from "../src/addons-client.js";
+import { ApiError, type ManagerClient } from "../src/addons-client.js";
 import { UP_TO_DATE } from "./platform-fixtures.js";
 import { CatalogModal } from "../src/manager/CatalogModal.js";
 
-const ADDON: AddonInfo = {
+const ADDON: AddonDto = {
   id: "tapo",
   name: "Tapo-Steckdosen",
   version: "1.1.0",
@@ -26,7 +21,11 @@ const ADDON: AddonInfo = {
   settingValues: {},
 };
 
-function entry(id: string, name: string, overrides: Partial<CatalogEntry> = {}): CatalogEntry {
+function entry(
+  id: string,
+  name: string,
+  overrides: Partial<CatalogEntryDto> = {},
+): CatalogEntryDto {
   return {
     id,
     name: { de: name, en: `${name} (en)` },
@@ -40,7 +39,7 @@ function entry(id: string, name: string, overrides: Partial<CatalogEntry> = {}):
 }
 
 /** ids absichtlich in anderer Reihenfolge als die Namen */
-const CATALOG: CatalogEntry[] = [
+const CATALOG: CatalogEntryDto[] = [
   entry("future", "Zukunft", { status: "incompatible", apiVersion: 99 }),
   entry("consumers", "Verbraucher", {
     version: "2.0.0",
@@ -85,7 +84,7 @@ afterEach(() => {
 });
 
 function fakeClient(overrides: Partial<ManagerClient> = {}): ManagerClient {
-  const installed: InstallResponse = { addon: ADDON, previousVersion: "1.0.0" };
+  const installed: InstallDto = { addon: ADDON, previousVersion: "1.0.0" };
   return {
     listAddons: vi.fn(() => Promise.resolve([])),
     getSession: vi.fn(() => Promise.resolve({ canManage: true, reason: null })),
@@ -144,7 +143,7 @@ async function uploadFile() {
 
 describe("CatalogModal", () => {
   it("zeigt den Ladezustand, dann die Einträge nach Namen sortiert", async () => {
-    const list = deferred<CatalogEntry[]>();
+    const list = deferred<CatalogEntryDto[]>();
     await mount(fakeClient({ listCatalog: () => list.promise }));
     expect(q("catalog-modal")?.querySelector(".modal-title")?.textContent).toBe("Addon hinzufügen");
     expect(q("catalog-modal")?.querySelector(".modal-dialog.modal-lg")).not.toBeNull();
@@ -183,7 +182,7 @@ describe("CatalogModal", () => {
   });
 
   it("sperrt beim Aktualisieren alle Buttons, meldet den Erfolg und lädt nach 1,5 s neu", async () => {
-    const install = deferred<InstallResponse>();
+    const install = deferred<InstallDto>();
     const client = fakeClient({ installFromCatalog: vi.fn(() => install.promise) });
     const props = await mount(client);
     vi.useFakeTimers();
@@ -231,7 +230,7 @@ describe("CatalogModal", () => {
   });
 
   it("schließt mit ✕ und Escape, aber nicht während einer Installation", async () => {
-    const install = deferred<InstallResponse>();
+    const install = deferred<InstallDto>();
     const props = await mount(fakeClient({ installFromCatalog: () => install.promise }));
     const escape = () =>
       q("catalog-modal")?.dispatchEvent(
@@ -276,7 +275,7 @@ describe("CatalogModal", () => {
   });
 
   it("sperrt den Upload während einer Katalog-Installation", async () => {
-    const install = deferred<InstallResponse>();
+    const install = deferred<InstallDto>();
     await mount(fakeClient({ installFromCatalog: () => install.promise }));
     await click(q("catalog-upload"));
     await click(q("catalog-action", item("hello")));
@@ -285,7 +284,7 @@ describe("CatalogModal", () => {
   });
 
   it("sperrt die Katalog-Buttons und das Schließen während eines Uploads", async () => {
-    const upload = deferred<InstallResponse>();
+    const upload = deferred<InstallDto>();
     const props = await mount(fakeClient({ installAddon: () => upload.promise }));
     await uploadFile();
     expect(actions().every((button) => button.disabled)).toBe(true);

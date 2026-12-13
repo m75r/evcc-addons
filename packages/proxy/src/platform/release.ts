@@ -1,8 +1,8 @@
 // Neuestes Release der Plattform (GitHub releases/latest): Version, Versionshinweise und .deb mit sha256
+import { debAssetName, isRecord, PACKAGE_NAME, VERSION_PATTERN } from "@evcc-addons/sdk/internal";
 import { AddonError } from "../addons/errors.js";
-import { VERSION_PATTERN } from "../addons/manifest.js";
 import { fetchText } from "../catalog/http.js";
-import { errorMessage, isRecord } from "../util.js";
+import { errorMessage } from "../util.js";
 
 export interface LatestRelease {
   /** tag_name ohne führendes "v", erfüllt VERSION_PATTERN */
@@ -15,15 +15,9 @@ export interface LatestRelease {
   deb: { url: string; sha256: string } | null;
 }
 
-const PACKAGE_NAME = "evcc-addons";
 const TIMEOUT_MS = 10_000;
 const MAX_BYTES = 1024 * 1024;
 const DIGEST_PATTERN = /^sha256:([0-9a-f]{64})$/;
-
-/** Debian-Schreibweise wie nfpm (erstes "-" → "~"), z. B. für den manuellen Befehl */
-export function debAssetName(version: string): string {
-  return `${PACKAGE_NAME}_${version.replace("-", "~")}_all.deb`;
-}
 
 /** Beide Schreibweisen: evcc-addons_2.2.0-rc.1_all.deb und evcc-addons_2.2.0~rc.1_all.deb */
 export function isDebAsset(name: string, version: string): boolean {

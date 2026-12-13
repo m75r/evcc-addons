@@ -40,13 +40,8 @@ export function SettingField({ addonId, ...props }: SettingFieldProps) {
 }
 
 /** Ja/Nein wie in evcc: form-check form-switch */
-function SwitchControl({
-  def,
-  value,
-  disabled,
-  inputId,
-  onChange,
-}: ControlProps<BooleanSettingDef>) {
+function SwitchControl(props: ControlProps<BooleanSettingDef>) {
+  const { def, value, disabled, inputId, onChange } = props;
   return (
     <div class="form-check form-switch pt-2">
       <input

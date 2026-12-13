@@ -1,6 +1,8 @@
 // Popup „evcc-addons aktualisieren“: installierte und verfügbare Version, Prüfung, Installation über den
 // Root-Updater mit Fortschritt oder der manuelle Weg
-import { ApiError, type ManagerClient, type PlatformInfo } from "../addons-client.js";
+import { debAssetName, type PlatformDto } from "@evcc-addons/sdk/internal";
+import type { ComponentChildren } from "preact";
+import { ApiError, type ManagerClient } from "../addons-client.js";
 import { t, type MessageKey } from "../i18n.js";
 import { errorText } from "./errors.js";
 import { Modal } from "./Modal.js";
@@ -10,7 +12,7 @@ import { isUpdateBusy, usePlatformUpdate, type UpdatePhase } from "./usePlatform
 export interface PlatformModalProps {
   locale: string;
   /** null, solange keine Admin-Sitzung besteht */
-  platform: Loadable<PlatformInfo | null>;
+  platform: Loadable<PlatformDto | null>;
   /** Erstes Laden oder „Jetzt prüfen“ läuft */
   checking: boolean;
   onRefresh: () => void;
@@ -20,31 +22,33 @@ export interface PlatformModalProps {
   onUnauthorized: () => void;
 }
 
-type Latest = NonNullable<PlatformInfo["latest"]>;
-
-/** Dateiname des .deb in Debian-Schreibweise wie nfpm (erstes "-" → "~") */
-export function debFileName(version: string): string {
-  return `evcc-addons_${version.replace("-", "~")}_all.deb`;
-}
+type Latest = NonNullable<PlatformDto["latest"]>;
 
 /** Neuere Version, die der Root-Updater installieren kann, sonst null */
-function installableRelease(platform: Loadable<PlatformInfo | null>): Latest | null {
+function installableRelease(platform: Loadable<PlatformDto | null>): Latest | null {
   if (platform.kind !== "ready" || platform.value === null) return null;
   const { canInstall, updateAvailable, latest } = platform.value;
   return canInstall && updateAvailable && latest?.downloadUrl ? latest : null;
 }
 
-export function PlatformModal(props: PlatformModalProps) {
-  const { locale } = props;
+/** Installierbares Release und der Zustand seiner Installation */
+function useModalUpdate(props: PlatformModalProps) {
   const target = installableRelease(props.platform);
   const update = usePlatformUpdate({
     client: props.client,
     reload: props.reload,
     target: target?.version ?? null,
-    locale,
+    locale: props.locale,
     onUnauthorized: props.onUnauthorized,
   });
-  const busy = isUpdateBusy(update.phase);
+  return { target, update, busy: isUpdateBusy(update.phase) };
+}
+
+type ContentProps = PlatformModalProps & ReturnType<typeof useModalUpdate>;
+
+export function PlatformModal(props: PlatformModalProps) {
+  const { locale } = props;
+  const state = useModalUpdate(props);
   return (
     <Modal
       title={t("platform.title", locale)}
@@ -52,8 +56,17 @@ export function PlatformModal(props: PlatformModalProps) {
       testId="platform-modal"
       closeTestId="platform-close"
       closeLabel={t("manager.settings.close", locale)}
-      onClose={() => !busy && props.onClose()}
+      onClose={() => !state.busy && props.onClose()}
     >
+      <PlatformContent {...props} {...state} />
+    </Modal>
+  );
+}
+
+function PlatformContent(props: ContentProps) {
+  const { locale, target, update, busy } = props;
+  return (
+    <>
       <PlatformBody {...props} installable={target !== null} />
       <UpdateFeedback locale={locale} {...update} version={target?.version ?? ""} />
       <PlatformFooter
@@ -62,42 +75,58 @@ export function PlatformModal(props: PlatformModalProps) {
         update={target && { disabled: busy, onClick: update.start }}
         onRefresh={props.onRefresh}
       />
-    </Modal>
+    </>
   );
+}
+
+interface ButtonAction {
+  disabled: boolean;
+  onClick: () => void;
 }
 
 interface FooterProps {
   locale: string;
   checkDisabled: boolean;
   /** Button „Aktualisieren“ nur mit installierbarem Release */
-  update: { disabled: boolean; onClick: () => void } | null;
+  update: ButtonAction | null;
   onRefresh: () => void;
 }
 
 function PlatformFooter({ locale, checkDisabled, update, onRefresh }: FooterProps) {
+  const check = { disabled: checkDisabled, onClick: onRefresh };
   return (
     <div class="d-flex justify-content-between gap-2 mt-3">
-      <button
-        type="button"
-        class="btn btn-outline-secondary"
-        data-testid="platform-check"
-        disabled={checkDisabled}
-        onClick={onRefresh}
-      >
+      <FooterButton action={check} testId="platform-check" style="btn-outline-secondary">
         {t("platform.check", locale)}
-      </button>
+      </FooterButton>
       {update && (
-        <button
-          type="button"
-          class="btn btn-primary"
-          data-testid="platform-update"
-          disabled={update.disabled}
-          onClick={update.onClick}
-        >
+        <FooterButton action={update} testId="platform-update" style="btn-primary">
           {t("platform.update", locale)}
-        </button>
+        </FooterButton>
       )}
     </div>
+  );
+}
+
+interface FooterButtonProps {
+  action: ButtonAction;
+  testId: string;
+  /** Bootstrap-Klasse der Variante, z. B. `btn-primary` */
+  style: string;
+  children: string;
+}
+
+function FooterButton({ action, testId, style, children }: FooterButtonProps) {
+  return (
+    <button
+      type="button"
+      class={`btn ${style}`}
+      data-testid={testId}
+      disabled={action.disabled}
+      onClick={action.onClick}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -118,17 +147,21 @@ function UpdateFeedback({ locale, phase, error, version }: FeedbackProps) {
       </div>
     );
   }
-  if (phase !== "failed" && phase !== "timeout") return null;
-  const text =
-    phase === "timeout"
-      ? t("platform.timeout", locale)
-      : t("platform.failed", locale, { message: error ?? "" });
+  const text = failureText(phase, error, locale);
+  if (text === null) return null;
   return (
     <div class="text-danger mt-3" data-testid="platform-failed">
       <div>{text}</div>
       <div class="small">{t("platform.journal", locale)}</div>
     </div>
   );
+}
+
+/** Meldung nach Fehlschlag bzw. Zeitüberschreitung, sonst null */
+function failureText(phase: UpdatePhase, error: string | null, locale: string): string | null {
+  if (phase === "timeout") return t("platform.timeout", locale);
+  if (phase === "failed") return t("platform.failed", locale, { message: error ?? "" });
+  return null;
 }
 
 interface BodyProps extends PlatformModalProps {
@@ -163,7 +196,7 @@ function CheckError({ locale, error }: { locale: string; error: unknown }) {
 
 interface StateProps {
   locale: string;
-  info: PlatformInfo;
+  info: PlatformDto;
   installable: boolean;
 }
 
@@ -178,14 +211,24 @@ function PlatformState({ locale, info, installable }: StateProps) {
   return (
     <>
       <PlatformVersions locale={locale} current={info.current} latest={info.latest} />
-      {installable ? (
-        <p class="mb-0" data-testid="platform-restart-hint">
-          {t("platform.restartHint", locale)}
-        </p>
-      ) : (
-        <ManualInstall locale={locale} latest={info.latest} />
-      )}
+      <InstallHint locale={locale} latest={info.latest} installable={installable} />
     </>
+  );
+}
+
+/** Mit Root-Updater der Hinweis auf den Neustart, sonst der manuelle Weg */
+interface InstallHintProps {
+  locale: string;
+  latest: Latest;
+  installable: boolean;
+}
+
+function InstallHint({ locale, latest, installable }: InstallHintProps) {
+  if (!installable) return <ManualInstall locale={locale} latest={latest} />;
+  return (
+    <p class="mb-0" data-testid="platform-restart-hint">
+      {t("platform.restartHint", locale)}
+    </p>
   );
 }
 
@@ -196,25 +239,48 @@ interface VersionsProps {
 }
 
 function PlatformVersions({ locale, current, latest }: VersionsProps) {
-  const date = formatDate(latest.publishedAt, locale);
   return (
     <>
       <dl class="row mb-2">
-        <dt class="col-4 fw-normal text-muted">{t("platform.installed", locale)}</dt>
-        <dd class="col-8 mb-1" data-testid="platform-current">
+        <VersionRow label={t("platform.installed", locale)} testId="platform-current">
           v{current}
-        </dd>
-        <dt class="col-4 fw-normal text-muted">{t("platform.available", locale)}</dt>
-        <dd class="col-8 mb-1">
-          <span data-testid="platform-latest">v{latest.version}</span>{" "}
-          <span class="text-muted">({t("platform.published", locale, { date })})</span>
-        </dd>
+        </VersionRow>
+        <VersionRow label={t("platform.available", locale)}>
+          <LatestVersion locale={locale} latest={latest} />
+        </VersionRow>
       </dl>
       <p>
         <ExternalLink href={latest.notesUrl} testId="platform-notes">
           {t("platform.notes", locale)}
         </ExternalLink>
       </p>
+    </>
+  );
+}
+
+interface VersionRowProps {
+  label: string;
+  testId?: string;
+  children: ComponentChildren;
+}
+
+function VersionRow({ label, testId, children }: VersionRowProps) {
+  return (
+    <>
+      <dt class="col-4 fw-normal text-muted">{label}</dt>
+      <dd class="col-8 mb-1" data-testid={testId}>
+        {children}
+      </dd>
+    </>
+  );
+}
+
+function LatestVersion({ locale, latest }: { locale: string; latest: Latest }) {
+  const date = formatDate(latest.publishedAt, locale);
+  return (
+    <>
+      <span data-testid="platform-latest">v{latest.version}</span>{" "}
+      <span class="text-muted">({t("platform.published", locale, { date })})</span>
     </>
   );
 }
@@ -238,7 +304,7 @@ function ManualInstall({ locale, latest }: { locale: string; latest: Latest }) {
         </p>
       )}
       <code class="d-block user-select-all" data-testid="platform-command">
-        sudo apt install ./{debFileName(latest.version)}
+        sudo apt install ./{debAssetName(latest.version)}
       </code>
     </div>
   );

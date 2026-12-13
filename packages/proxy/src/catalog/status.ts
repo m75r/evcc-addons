@@ -1,10 +1,11 @@
 // Zustand eines Katalogeintrags gegenüber der installierten Version
 import { SUPPORTED_API_VERSIONS } from "@evcc-addons/sdk";
-import { compareVersions } from "../addons/version.js";
+import {
+  compareVersions,
+  type CatalogEntryDto,
+  type CatalogStatus,
+} from "@evcc-addons/sdk/internal";
 import type { CatalogEntry } from "./entry.js";
-
-export type CatalogStatus =
-  "available" | "installed" | "update" | "newer-installed" | "incompatible";
 
 /** `installed`: installierte Version oder undefined */
 export function catalogStatus(entry: CatalogEntry, installed?: string): CatalogStatus {
@@ -18,7 +19,7 @@ export function catalogStatus(entry: CatalogEntry, installed?: string): CatalogS
 }
 
 /** Antwort für den Browser, ohne `url`, `sha256` und `homepage` */
-export function toCatalogDto(entry: CatalogEntry, installed?: string) {
+export function toCatalogDto(entry: CatalogEntry, installed?: string): CatalogEntryDto {
   const { id, name, description, version, apiVersion } = entry;
   return {
     id,
@@ -30,5 +31,3 @@ export function toCatalogDto(entry: CatalogEntry, installed?: string) {
     installedVersion: installed ?? null,
   };
 }
-
-export type CatalogDto = ReturnType<typeof toCatalogDto>;

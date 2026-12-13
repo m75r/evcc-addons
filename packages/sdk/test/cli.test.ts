@@ -1,5 +1,6 @@
 import { strFromU8, unzipSync } from "fflate";
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,15 +11,24 @@ const CLI = resolve(import.meta.dirname, "../bin/evcc-addon.mjs");
 interface FixtureOptions {
   server?: boolean;
   license?: boolean;
+  /** Felder von addon.json überschreiben; `undefined` entfernt ein Feld */
+  manifest?: Record<string, unknown>;
+  /** Inhalt von addon.json statt des Manifests */
+  rawManifest?: string;
+  /** Ohne src/index.ts */
+  entry?: boolean;
 }
 
 /** Minimales Addon-Verzeichnis in tmp */
 async function fixture(opts: FixtureOptions = {}): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "evcc-addon-cli-"));
   await mkdir(join(dir, "src"));
-  const manifest = { id: "demo", name: "Demo", version: "1.0.0", apiVersion: 2, entry: "index.js" };
-  await writeFile(join(dir, "addon.json"), JSON.stringify(manifest));
-  await writeFile(join(dir, "src/index.ts"), "export const activate = (): void => undefined;\n");
+  const base = { id: "demo", name: "Demo", version: "1.0.0", apiVersion: 2, entry: "index.js" };
+  const text = opts.rawManifest ?? JSON.stringify({ ...base, ...opts.manifest });
+  await writeFile(join(dir, "addon.json"), text);
+  if (opts.entry !== false) {
+    await writeFile(join(dir, "src/index.ts"), "export const activate = (): void => undefined;\n");
+  }
   await writeFile(join(dir, "THIRD_PARTY_NOTICES.md"), "# Third-party notices\n");
   if (opts.license !== false) await writeFile(join(dir, "LICENSE"), "MIT License\n");
   if (opts.server) {
@@ -27,6 +37,17 @@ async function fixture(opts: FixtureOptions = {}): Promise<string> {
     await writeFile(join(dir, "src/server.ts"), code);
   }
   return dir;
+}
+
+/** Exit-Code und stderr eines fehlgeschlagenen Aufrufs; wirft, wenn der Build gelingt */
+function buildFailure(dir: string, ...args: string[]): { status: number | null; stderr: string } {
+  try {
+    build(dir, ...args);
+  } catch (err) {
+    const { status, stderr } = err as { status: number | null; stderr: string };
+    return { status, stderr };
+  }
+  throw new Error("Build ist unerwartet gelungen");
 }
 
 function build(dir: string, ...args: string[]): string {
@@ -92,5 +113,36 @@ describe("evcc-addon build", () => {
       /Aufruf: evcc-addon build/,
     );
     expect(() => build(dir, "--foo")).toThrow(/Unbekannte Option --foo/);
+  });
+});
+
+describe("evcc-addon build: Prüfung vor dem Bündeln", () => {
+  it.each([
+    ["kaputte addon.json", { rawManifest: "{" }, "nicht lesbar"],
+    [
+      "Manifest ohne entry",
+      { manifest: { entry: undefined } },
+      "addon.json ungültig: Ungültiges Manifest: entry ",
+    ],
+    ["ungültige --version", { args: ["--version", "1.0"] }, 'Ungültige Version "1.0"'],
+    [
+      "Server-Teil bei apiVersion 1",
+      { server: true, manifest: { apiVersion: 1 } },
+      "server erfordert apiVersion 2",
+    ],
+    ["fehlendes src/index.*", { entry: false }, "Kein Einstieg gefunden"],
+    ["--out ohne Wert", { args: ["--out"] }, "--out erwartet einen Wert"],
+  ])("bricht ab: %s", async (_label, opts: FixtureOptions & { args?: string[] }, expected) => {
+    const dir = await fixture(opts);
+    const { status, stderr } = buildFailure(dir, ...(opts.args ?? []));
+    expect(status).not.toBe(0);
+    expect(stderr).toContain(expected);
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("schreibt bei ungültigem Manifest keine ZIP", async () => {
+    const dir = await fixture({ manifest: { id: "Demo" } });
+    expect(buildFailure(dir).stderr).toContain('addon.json ungültig: Ungültige id "Demo"');
+    expect(existsSync(join(dir, "dist"))).toBe(false);
   });
 });

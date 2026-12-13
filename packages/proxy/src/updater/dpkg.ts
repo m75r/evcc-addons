@@ -1,4 +1,5 @@
 // dpkg und apt-get für den Root-Updater; austauschbar für Tests
+import { PACKAGE_NAME } from "@evcc-addons/sdk/internal";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { errorMessage } from "../util.js";
@@ -17,8 +18,6 @@ export interface DpkgTools {
   simulateInstall: (file: string) => Promise<string[]>;
   aptInstall: (file: string) => Promise<void>;
 }
-
-export const PACKAGE_NAME = "evcc-addons";
 
 const run = promisify(execFile);
 const ENV = { ...process.env, DEBIAN_FRONTEND: "noninteractive" };

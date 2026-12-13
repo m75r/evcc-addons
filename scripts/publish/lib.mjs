@@ -1,6 +1,5 @@
 // Reine Hilfsfunktionen des Veröffentlichungs-Skripts (ohne Prozesse und Netz, getestet in scripts/test)
-
-export const VERSION_PATTERN = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+import { VERSION_PATTERN, compareVersions } from "@evcc-addons/sdk/internal";
 
 const OPTIONS = {
   "--push": "push",
@@ -25,20 +24,6 @@ export function parseOptions(argv) {
     options[key] = true;
   }
   return options;
-}
-
-/** <0: a älter, 0: gleich, >0: a neuer (semver, Vorabversionen vor der Version ohne Zusatz) */
-export function compareVersions(a, b) {
-  const [coreA, preA = ""] = a.split(/-(.*)/s);
-  const [coreB, preB = ""] = b.split(/-(.*)/s);
-  const numsA = coreA.split(".").map(Number);
-  const numsB = coreB.split(".").map(Number);
-  for (let i = 0; i < 3; i++) {
-    if (numsA[i] !== numsB[i]) return Math.sign(numsA[i] - numsB[i]);
-  }
-  if (preA === preB) return 0;
-  if (preA === "" || preB === "") return preA === "" ? 1 : -1;
-  return preA.localeCompare(preB, "en", { numeric: true });
 }
 
 /**
@@ -72,11 +57,6 @@ export function absoluteLinks(text, base) {
   });
 }
 
-/** Dateiname des .deb wie nfpm (Vorabversion mit "~") */
-export function debFileName(version) {
-  return `evcc-addons_${version.replace("-", "~")}_all.deb`;
-}
-
 export function sdkFileName(version) {
   return `evcc-addons-sdk-${version}.tgz`;
 }
@@ -102,6 +82,14 @@ export function addonRepoNames(yamlTexts) {
     return homepage[1].replace(/\.git$/, "");
   });
   return [...new Set(names)].sort();
+}
+
+/** Fehler aus `git merge-base --is-ancestor origin/main HEAD`: Exit-Code 1 heißt „kein Vorfahr“, alles andere ist ein git-Fehler */
+export function remoteCheckError(err) {
+  if (err?.cause?.status === 1) {
+    return new Error("origin/main enthält Commits, die lokal fehlen (erst pullen)", { cause: err });
+  }
+  return new Error(`Abgleich mit origin/main: ${err?.message ?? String(err)}`, { cause: err });
 }
 
 /** owner/repo aus der URL des Remotes (https oder ssh) */

@@ -1,9 +1,9 @@
 import type { AddonApi, SettingDef } from "@evcc-addons/sdk";
+import type { AddonDto } from "@evcc-addons/sdk/internal";
 import { describe, expect, it, vi } from "vitest";
-import type { AddonInfo } from "../src/addons-client.js";
 import { addonUrl, loadAddons, toManifest } from "../src/runtime.js";
 
-function addon(id: string, enabled = true): AddonInfo {
+function addon(id: string, enabled = true): AddonDto {
   return {
     id,
     name: id,

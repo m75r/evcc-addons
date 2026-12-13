@@ -1,4 +1,5 @@
 // Installation aus dem Katalog: Download der Release-ZIP, Prüfsumme, Installation über den Store
+import { HttpError } from "@evcc-addons/sdk/internal";
 import { createHash } from "node:crypto";
 import { AddonError } from "../addons/errors.js";
 import type { AddonStore, InstallResult } from "../addons/store.js";
@@ -55,9 +56,9 @@ export async function downloadZip(
       timeoutMs,
     });
   } catch (err) {
-    if (!(err instanceof AddonError)) throw err;
+    if (!(err instanceof HttpError)) throw err;
     const message = `Download von ${entry.id} ${entry.version} fehlgeschlagen: ${err.message}`;
-    throw new AddonError(err.code, message, { id: entry.id, url: entry.url });
+    throw new HttpError(err.status, err.code, message, { id: entry.id, url: entry.url });
   }
 }
 

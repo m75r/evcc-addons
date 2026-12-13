@@ -1,6 +1,7 @@
 // Installation einer neuen Plattform-Version: Anforderung, Fortschritt per Polling, Neuladen bei neuer Version
+import type { UpdateStatus } from "@evcc-addons/sdk/internal";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { ApiError, type ManagerClient, type UpdateStatus } from "../addons-client.js";
+import { ApiError, type ManagerClient } from "../addons-client.js";
 import { errorText, isUnauthorized } from "./errors.js";
 
 export type UpdatePhase =
@@ -60,7 +61,8 @@ async function pollOnce(client: ManagerClient, target: string, id: string, local
   }
 }
 
-export function usePlatformUpdate(opts: PlatformUpdateOptions): PlatformUpdate {
+/** Phase, Fehler und laufender Lauf samt der Übergänge für Start und Polling */
+function useUpdateState() {
   const [phase, setPhase] = useState<UpdatePhase>("idle");
   const [error, setError] = useState<string | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
@@ -69,19 +71,30 @@ export function usePlatformUpdate(opts: PlatformUpdateOptions): PlatformUpdate {
     setError(message);
     setPhase("failed");
   };
-  useUpdatePolling(opts, runId, { setPhase, setRunId, fail });
-  const start = async () => {
-    if (opts.target === null) return;
-    setPhase("starting");
-    setError(null);
-    try {
-      setRunId((await opts.client.startPlatformUpdate(opts.target)).id);
-    } catch (err) {
-      if (isUnauthorized(err)) return opts.onUnauthorized();
-      fail(errorText(err, opts.locale));
-    }
-  };
-  return { phase, error, start: () => void start() };
+  return { phase, error, runId, on: { setPhase, setRunId, setError, fail } };
+}
+
+export function usePlatformUpdate(opts: PlatformUpdateOptions): PlatformUpdate {
+  const { phase, error, runId, on } = useUpdateState();
+  useUpdatePolling(opts, runId, on);
+  return { phase, error, start: () => void startUpdate(opts, on) };
+}
+
+interface StartHandlers extends PollingHandlers {
+  setError: (message: string | null) => void;
+}
+
+/** Fordert die Installation an; der Lauf wird danach gepollt, 401 führt zum Login-Formular */
+async function startUpdate(opts: PlatformUpdateOptions, on: StartHandlers): Promise<void> {
+  if (opts.target === null) return;
+  on.setPhase("starting");
+  on.setError(null);
+  try {
+    on.setRunId((await opts.client.startPlatformUpdate(opts.target)).id);
+  } catch (err) {
+    if (isUnauthorized(err)) return opts.onUnauthorized();
+    on.fail(errorText(err, opts.locale));
+  }
 }
 
 interface PollingHandlers {

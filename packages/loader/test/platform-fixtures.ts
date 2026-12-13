@@ -1,8 +1,8 @@
+import type { PlatformDto } from "@evcc-addons/sdk/internal";
 // Antworten von GET /addons-api/platform für Loader-Tests
-import type { PlatformInfo } from "../src/addons-client.js";
 
 /** Laufend 2.1.0, verfügbar 2.2.0 (manueller Weg, canInstall false) */
-export function platformInfo(overrides: Partial<PlatformInfo> = {}): PlatformInfo {
+export function platformInfo(overrides: Partial<PlatformDto> = {}): PlatformDto {
   return {
     current: "2.1.0",
     latest: {
@@ -21,7 +21,7 @@ export function platformInfo(overrides: Partial<PlatformInfo> = {}): PlatformInf
 }
 
 /** Kein Update: neuestes Release ist die laufende Version */
-export const UP_TO_DATE: PlatformInfo = platformInfo({
+export const UP_TO_DATE: PlatformDto = platformInfo({
   latest: {
     version: "2.1.0",
     publishedAt: "2026-11-01T10:00:00Z",

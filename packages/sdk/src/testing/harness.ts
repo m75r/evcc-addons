@@ -1,6 +1,11 @@
 // Schlanke ServerApi für Unit-Tests von Server-Addons: Routen über echtes HTTP, tmp-Datenordner
 import type { SettingValues } from "../index.js";
-import type { ServerApi, ServerHandler, ServerHttpMethod, ServerSettings } from "../server.js";
+import { HttpError, addonFailureMessage } from "../internal/errors.js";
+import { readJson, sendError, sendJson } from "../internal/node.js";
+import { originMatches, originMismatchMessage } from "../internal/origin.js";
+import { checkRoute, requireRoute } from "../internal/routes.js";
+import { createServerSettings } from "../internal/server-settings.js";
+import type { ServerApi, ServerHandler, ServerLogger } from "../server.js";
 import { mkdtemp } from "node:fs/promises";
 import http, { type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -13,7 +18,7 @@ export { createTestLogger, formatLine, type TestLogger } from "./logfmt.js";
 export interface TestServerApiOptions {
   id?: string;
   version?: string;
-  /** Ergebnis von `auth.check`/`auth.require`, Standard true */
+  /** Ergebnis von `auth.check`/`auth.require` bei passender Origin, Standard true */
   admin?: boolean;
   settings?: SettingValues;
   /** Standard: neuer tmp-Ordner */
@@ -37,22 +42,26 @@ export interface TestServerApi {
   setAdmin(admin: boolean): void;
   /** Setzt die Werte und ruft `settings.onChange` auf */
   setSettings(values: SettingValues): void;
-  /** Anfrage auf einen Sub-Pfad, z. B. `request("POST", "/", { … })` */
-  request(method: string, path: string, body?: unknown): Promise<TestResponse>;
+  /**
+   * Anfrage auf einen Sub-Pfad, z. B. `request("POST", "/", { … })`; `headers` ergänzt die Anfrage,
+   * z. B. `{ origin: "http://evil.example" }` für den Fall einer fremden Seite
+   */
+  request(
+    method: string,
+    path: string,
+    body?: unknown,
+    headers?: Record<string, string>,
+  ): Promise<TestResponse>;
   /** Beendet den HTTP-Server (nach jedem Test aufrufen) */
   close(): Promise<void>;
 }
 
 /** Fehler aus `httpError` und `auth.require`, beantwortet mit `{ error: { code, message } }` */
-export class TestHttpError extends Error {
+export class TestHttpError extends HttpError {
   override name = "TestHttpError";
 
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string,
-  ) {
-    super(message);
+  constructor(status: number, code: string, message: string) {
+    super(status, code, message);
   }
 }
 
@@ -63,32 +72,38 @@ interface TestRoute {
 }
 
 interface HarnessState {
+  id: string;
   admin: boolean;
   routes: TestRoute[];
   server: Server | null;
+  logger: ServerLogger;
 }
 
 export async function createTestServerApi(opts: TestServerApiOptions = {}): Promise<TestServerApi> {
   const id = opts.id ?? "test-addon";
   const dataDir = opts.dataDir ?? (await mkdtemp(join(tmpdir(), `${id}-data-`)));
-  const state: HarnessState = { admin: opts.admin ?? true, routes: [], server: null };
   const { logger, lines } = createTestLogger({ addon: id });
-  const settings = createSettings(opts.settings ?? {});
-  const api: ServerApi = {
-    ...apiBase(id, dataDir, opts),
-    logger,
-    settings: settings.api,
-    route: (method, pattern, handler) => void state.routes.push({ method, pattern, handler }),
-    auth: createAuth(state),
-  };
+  const state: HarnessState = { id, admin: opts.admin ?? true, routes: [], server: null, logger };
+  const settings = createSettings(opts.settings ?? {}, logger);
+  const api = createApi({ ...apiBase(id, dataDir, opts), logger, settings: settings.api }, state);
   return {
     api,
     dataDir,
     logs: lines,
     setAdmin: (admin) => void (state.admin = admin),
-    setSettings: settings.set,
-    request: (method, path, body) => request(state, method, path, body),
+    setSettings: settings.emit,
+    request: (method, path, body, headers) => request(state, method, path, body, headers),
     close: () => close(state),
+  };
+}
+
+/** Vollständige `ServerApi`: Routen (geprüft wie im Proxy) und Login-Zustand aus `state` */
+function createApi(base: Omit<ServerApi, "route" | "auth">, state: HarnessState): ServerApi {
+  return {
+    ...base,
+    route: (method, pattern, handler) =>
+      void state.routes.push(checkRoute<ServerHandler>(method, pattern, handler)),
+    auth: createAuth(state),
   };
 }
 
@@ -104,34 +119,29 @@ function apiBase(id: string, dataDir: string, opts: TestServerApiOptions) {
   };
 }
 
+/** Wie im Proxy: erst die Origin (fremde Seite → false bzw. 403), dann der Login-Zustand */
 function createAuth(state: HarnessState): ServerApi["auth"] {
   return {
-    check: (_req) => Promise.resolve(state.admin),
-    require: (_req) =>
-      state.admin
-        ? Promise.resolve()
-        : Promise.reject(
-            new TestHttpError(401, "login-required", "Bitte in evcc als Admin anmelden"),
-          ),
+    check: (req) => Promise.resolve(originMatches(req.headers) && state.admin),
+    require: (req) => {
+      if (!originMatches(req.headers)) {
+        return Promise.reject(
+          new TestHttpError(403, "origin-mismatch", originMismatchMessage(req.headers)),
+        );
+      }
+      if (state.admin) return Promise.resolve();
+      return Promise.reject(
+        new TestHttpError(401, "login-required", "Bitte in evcc als Admin anmelden"),
+      );
+    },
   };
 }
 
-function createSettings(initial: SettingValues) {
-  let values: SettingValues = { ...initial };
-  const listeners = new Set<(values: SettingValues) => void>();
-  const api: ServerSettings = {
-    get: (key) => (Object.hasOwn(values, key) ? values[key] : undefined),
-    all: () => ({ ...values }),
-    onChange: (cb) => {
-      listeners.add(cb);
-      return () => void listeners.delete(cb);
-    },
-  };
-  const set = (next: SettingValues) => {
-    values = { ...next };
-    for (const cb of [...listeners]) cb({ ...values });
-  };
-  return { api, set };
+/** Wie im Proxy: Fehler eines Listeners landen als warn-Zeile im Log, andere Listener laufen weiter */
+function createSettings(initial: SettingValues, logger: ServerLogger) {
+  return createServerSettings(initial, (err) =>
+    logger.warn("server addon settings listener failed", { error: errorMessage(err) }),
+  );
 }
 
 async function request(
@@ -139,11 +149,14 @@ async function request(
   method: string,
   path: string,
   body?: unknown,
+  headers: Record<string, string> = {},
 ): Promise<TestResponse> {
   const base = await ensureServer(state);
+  const json: Record<string, string> =
+    body === undefined ? {} : { "content-type": "application/json" };
   const res = await fetch(base + path, {
     method,
-    headers: body === undefined ? {} : { "content-type": "application/json" },
+    headers: { ...json, ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
@@ -180,62 +193,25 @@ function close(state: HarnessState): Promise<void> {
 
 /** Wie der Proxy: Route nach Methode und Sub-Pfad, Fehler als `{ error: { code, message } }` */
 async function dispatch(state: HarnessState, req: IncomingMessage, res: ServerResponse) {
+  const subPath = (req.url ?? "/").split("?")[0] || "/";
   try {
-    const { route, params } = matchRoute(state.routes, req.method ?? "GET", req.url ?? "/");
+    const { route, params } = requireRoute(state.routes, req.method ?? "GET", subPath);
     await route.handler(req, res, params);
   } catch (err) {
     if (res.headersSent) return void res.destroy();
-    const known = err instanceof TestHttpError;
-    const status = known ? err.status : 500;
-    const code = known ? err.code : "internal";
-    sendJson(res, status, { error: { code, message: (err as Error).message } });
+    const known = knownError(state, subPath, err);
+    sendError(res, known.status, known.code, known.message);
   }
 }
 
-function matchRoute(routes: TestRoute[], method: string, url: string) {
-  const subPath = url.split("?")[0] || "/";
-  let pathMatched = false;
-  for (const route of routes) {
-    const result = route.pattern.exec(subPath);
-    if (!result) continue;
-    pathMatched = true;
-    if (route.method !== (method as ServerHttpMethod)) continue;
-    return { route, params: result.slice(1).map((param) => decode(param ?? "")) };
-  }
-  if (pathMatched) throw new TestHttpError(405, "method-not-allowed", `${method} nicht erlaubt`);
-  throw new TestHttpError(404, "not-found", `Unbekannter Pfad ${subPath}`);
+/** Bekannte Fehler bleiben; unbekannte werden wie im Proxy geloggt und zu 500 `internal` ohne Details */
+function knownError(state: HarnessState, path: string, err: unknown): HttpError {
+  if (err instanceof HttpError) return err;
+  const error = errorMessage(err);
+  state.logger.error("server addon request failed", { path, error });
+  return new TestHttpError(500, "internal", addonFailureMessage(state.id));
 }
 
-function decode(param: string): string {
-  try {
-    return decodeURIComponent(param);
-  } catch {
-    return param;
-  }
-}
-
-async function readJson(req: IncomingMessage, limit: number): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += (chunk as Buffer).length;
-    if (size > limit)
-      throw new TestHttpError(413, "too-large", `Anfrage ist größer als ${limit} Bytes`);
-    chunks.push(chunk as Buffer);
-  }
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  } catch (err) {
-    throw new TestHttpError(400, "body-invalid", `Ungültiges JSON: ${(err as Error).message}`);
-  }
-}
-
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
-  const text = JSON.stringify(body);
-  res.writeHead(status, {
-    "content-type": "application/json; charset=utf-8",
-    "content-length": Buffer.byteLength(text),
-    "cache-control": "no-store",
-  });
-  res.end(text);
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }

@@ -153,6 +153,10 @@ function handleUpstreamError(
     res.destroy(err);
     return;
   }
+  sendBadGateway(res);
+}
+
+function sendBadGateway(res: ServerResponse): void {
   const body = "evcc nicht erreichbar\n";
   res.writeHead(502, {
     "content-type": "text/plain; charset=utf-8",

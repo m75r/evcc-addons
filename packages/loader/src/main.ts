@@ -1,20 +1,21 @@
 // Bootstrap des Loaders im evcc-Fenster
+import type { AddonDto } from "@evcc-addons/sdk/internal";
 import { h, render } from "preact";
 import { createAddonApi } from "./addon-api.js";
-import { listAddons, managerClient, reportStatus, type AddonInfo } from "./addons-client.js";
+import { listAddons, managerClient, reportStatus } from "./addons-client.js";
 import { MORE_MENU, waitFor } from "./dom/anchors.js";
 import { keepInserted } from "./dom/keep-alive.js";
 import { locale, onEnvChange } from "./env.js";
 import { getCoreErrors, reportCoreError } from "./errors.js";
 import { t } from "./i18n.js";
 import { createLiveState, type SharedLiveState } from "./live-state.js";
-import { ManagerPage } from "./manager/ManagerPage.js";
+import { ManagerPage, type ManagerPageProps } from "./manager/ManagerPage.js";
 import { ADDONS_PATH } from "./nav/addons-item.js";
 import { NavRegistry } from "./nav/registry.js";
 import { currentPath, onRouteChange } from "./nav/router.js";
 import { ExtensionRegistry } from "./extensions.js";
 import { ManagerDialogRegistry } from "./manager/dialogs.js";
-import { errorText, PageHost } from "./page/host.js";
+import { describeError, PageHost, type PageRegistration } from "./page/host.js";
 import { loadAddons } from "./runtime.js";
 import { SettingsRegistry } from "./settings.js";
 import styles from "./styles.css";
@@ -41,28 +42,37 @@ function injectStyles(): void {
 }
 
 function registerManager(core: Core): void {
-  const props = {
-    client: managerClient,
-    whenLoaded: core.addonsLoaded,
-    reload: () => window.location.reload(),
-    confirm: (message: string) => window.confirm(message),
-    onSettingsSaved: (addon: AddonInfo) => core.settings.set(addon.id, addon.settingValues),
-    dialogs: core.dialogs,
-    version: loaderVersion(),
-  };
+  const props = managerProps(core);
   core.host.register(
     ADDONS_PATH,
     (el) => {
       render(h(ManagerPage, { ...props, locale: locale(), coreErrors: getCoreErrors() }), el);
       return () => render(null, el);
     },
-    {
-      exact: true,
-      title: () => t("addons.title", locale()),
-      header: false,
-      onError: (err) => reportCoreError("Seite Addons", err),
-    },
+    managerPageOptions(),
   );
+}
+
+/** Props der Seite „Addons“ ohne die beim Rendern aktuellen Werte (Sprache, Kernfehler) */
+function managerProps(core: Core): Omit<ManagerPageProps, "locale" | "coreErrors"> {
+  return {
+    client: managerClient,
+    whenLoaded: core.addonsLoaded,
+    reload: () => window.location.reload(),
+    confirm: (message: string) => window.confirm(message),
+    onSettingsSaved: (addon: AddonDto) => core.settings.set(addon.id, addon.settingValues),
+    dialogs: core.dialogs,
+    version: loaderVersion(),
+  };
+}
+
+function managerPageOptions(): PageRegistration {
+  return {
+    exact: true,
+    title: () => t("addons.title", locale()),
+    header: false,
+    onError: (err) => reportCoreError("Seite Addons", err),
+  };
 }
 
 /** Statusmeldung an den Proxy; schlägt sie fehl, erscheint der Fehler auf der Seite „Addons“ */
@@ -83,7 +93,7 @@ async function startAddons(core: Core): Promise<void> {
       createApi: (manifest) =>
         createAddonApi(manifest, {
           ...core,
-          onError: (err) => void report(manifest.id, false, errorText(err)),
+          onError: (err) => void report(manifest.id, false, describeError(err)),
         }),
     });
   } catch (err) {
@@ -124,7 +134,17 @@ export function start(): void {
   host.attach();
   let resolveLoaded: () => void = () => undefined;
   const addonsLoaded = new Promise<void>((resolve) => (resolveLoaded = resolve));
-  const core: Core = {
+  const core = createCore(host, addonsLoaded);
+  registerManager(core);
+  host.show(currentPath());
+  core.nav.render();
+  wireEvents(core);
+  void watchMenu();
+  void startAddons(core).finally(resolveLoaded);
+}
+
+function createCore(host: PageHost, addonsLoaded: Promise<void>): Core {
+  return {
     host,
     nav: new NavRegistry({ locale, currentPath }),
     state: createLiveState(),
@@ -133,12 +153,6 @@ export function start(): void {
     dialogs: new ManagerDialogRegistry(),
     addonsLoaded,
   };
-  registerManager(core);
-  host.show(currentPath());
-  core.nav.render();
-  wireEvents(core);
-  void watchMenu();
-  void startAddons(core).finally(resolveLoaded);
 }
 
 start();

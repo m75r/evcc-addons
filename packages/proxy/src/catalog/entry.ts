@@ -1,9 +1,14 @@
 // Katalogeintrag addons/<id>.yaml: Parsen und Prüfen
 import type { Localized } from "@evcc-addons/sdk";
+import {
+  VERSION_PATTERN,
+  isRecord,
+  isValidAddonId,
+  parseLocalized,
+} from "@evcc-addons/sdk/internal";
 import { parse as parseYaml } from "yaml";
 import { AddonError } from "../addons/errors.js";
-import { VERSION_PATTERN, isValidAddonId, parseLocalized } from "../addons/manifest.js";
-import { errorMessage, isRecord } from "../util.js";
+import { errorMessage } from "../util.js";
 
 export interface CatalogEntry {
   id: string;

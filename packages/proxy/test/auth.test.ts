@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AddonError } from "../src/addons/errors.js";
-import { checkAdmin, checkOrigin } from "../src/api/auth.js";
+import { checkAdmin, checkOrigin, isAdminRequest } from "../src/api/auth.js";
 import {
   FAKE_API_KEY,
   FAKE_COOKIE,
@@ -51,6 +51,24 @@ describe("checkAdmin", () => {
     expect(evcc.auth.lastHeaders?.["x-other"]).toBeUndefined();
     expect(await check("cookie", { authorization: FAKE_API_KEY })).toEqual({ ok: true });
     expect(await check("cookie")).toMatchObject({ code: "login-required" });
+  });
+});
+
+describe("isAdminRequest", () => {
+  it("ist true bei passender oder fehlender Origin und angemeldetem Admin", async () => {
+    evcc.auth.mode = "cookie";
+    const own = req({ host: "pi", origin: "http://pi", cookie: FAKE_COOKIE });
+    expect(await isAdminRequest(own, evcc.url)).toBe(true);
+    expect(await isAdminRequest(req({ host: "pi", cookie: FAKE_COOKIE }), evcc.url)).toBe(true);
+    expect(await isAdminRequest(req({ host: "pi" }), evcc.url)).toBe(false);
+  });
+
+  it("ist bei fremder Origin false, ohne evcc zu fragen", async () => {
+    evcc.auth.mode = "cookie";
+    evcc.auth.lastHeaders = undefined;
+    const foreign = req({ host: "pi", origin: "http://evil.example", cookie: FAKE_COOKIE });
+    expect(await isAdminRequest(foreign, evcc.url)).toBe(false);
+    expect(evcc.auth.lastHeaders).toBeUndefined();
   });
 });
 

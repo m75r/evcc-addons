@@ -1,8 +1,8 @@
 // Lesen und Prüfen eines Addon-Pakets (ZIP mit addon.json)
 import type { AddonManifest } from "@evcc-addons/sdk";
+import { HttpError, isSafeRelativePath, parseManifest } from "@evcc-addons/sdk/internal";
 import { strFromU8, unzipSync, type UnzipFileInfo } from "fflate";
 import { AddonError } from "./errors.js";
-import { isSafeRelativePath, parseManifest } from "./manifest.js";
 
 export const MANIFEST_FILE = "addon.json";
 
@@ -39,7 +39,7 @@ function unzip(buffer: Uint8Array, limits: PackageLimits): Map<string, Uint8Arra
   try {
     raw = unzipSync(buffer, { filter: createEntryFilter(limits) });
   } catch (err) {
-    if (err instanceof AddonError) throw err;
+    if (err instanceof HttpError) throw err;
     throw new AddonError("zip-invalid", `ZIP-Datei ist beschädigt: ${(err as Error).message}`);
   }
   const files = new Map(Object.entries(raw));

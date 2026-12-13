@@ -182,7 +182,12 @@ describe("ServerAddonHost: Anfragen", () => {
   it("antwortet 500, wenn ein Handler wirft, und läuft weiter", async () => {
     const res = await ext("srv/boom");
     expect(res.status).toBe(500);
-    expect(await res.json()).toMatchObject({ error: { code: "internal" } });
+    expect(await res.json()).toEqual({
+      error: {
+        code: "internal",
+        message: "Interner Fehler im Addon srv, Details im Log von evcc-addons",
+      },
+    });
     expect((await ext("srv/echo")).status).toBe(200);
     expect(proxy.logs.join("\n")).toContain(
       'msg="server addon request failed" addon=srv path=/addons-api/ext/srv/*** error=boom',

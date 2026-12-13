@@ -107,3 +107,52 @@ describe("CatalogSource", () => {
     expect(error.message).toBe("Addon fehlt ist nicht im Katalog");
   });
 });
+
+describe("CatalogSource: Herkunft der Katalogdateien", () => {
+  const LISTING = "https://api.github.com/repos/o/r/contents/addons?ref=main";
+  const files: Record<string, string> = {
+    "https://raw.githubusercontent.com/o/r/main/addons/raw.yaml": catalogYaml({ id: "raw" }),
+    "https://api.github.com/files/same.yaml": catalogYaml({ id: "same" }),
+    "https://evil.example/evil.yaml": catalogYaml({ id: "evil" }),
+    "http://raw.githubusercontent.com/o/r/main/addons/plain.yaml": catalogYaml({ id: "plain" }),
+  };
+  let requested: string[];
+
+  /** Listing mit je einer Datei pro URL aus `files` (Name = letzter Pfadteil) plus einer ungültigen URL */
+  const fakeFetch: typeof fetch = (input) => {
+    const url = String(input instanceof Request ? input.url : input);
+    requested.push(url);
+    if (url === LISTING) {
+      const urls = [...Object.keys(files), "kein url"];
+      const name = (u: string) => (u.includes("/") ? u.slice(u.lastIndexOf("/") + 1) : "bad.yaml");
+      const listing = urls.map((u) => ({ type: "file", name: name(u), download_url: u }));
+      return Promise.resolve(new Response(JSON.stringify(listing)));
+    }
+    return Promise.resolve(new Response(files[url] ?? "", { status: files[url] ? 200 : 404 }));
+  };
+
+  function githubSource(): CatalogSource {
+    const logger = createLogger("debug", { out: (l) => logs.push(l), err: (l) => logs.push(l) });
+    return new CatalogSource({ url: LISTING, logger, now: () => clock, fetch: fakeFetch });
+  }
+
+  beforeEach(() => {
+    requested = [];
+  });
+
+  it("lädt nur von raw.githubusercontent.com (https) und vom Host der Listing-URL", async () => {
+    const entries = await githubSource().entries();
+    expect(entries.map((entry) => entry.id)).toEqual(["raw", "same"]);
+    expect(requested).not.toContain("https://evil.example/evil.yaml");
+    expect(requested.some((url) => url.startsWith("http://raw."))).toBe(false);
+  });
+
+  it("überspringt fremde Hosts mit warn-Log", async () => {
+    await githubSource().entries();
+    const text = logs.join("\n");
+    expect(text).toContain('error="download_url https://evil.example nicht erlaubt"');
+    expect(text).toContain('error="download_url http://raw.githubusercontent.com nicht erlaubt"');
+    expect(text).toContain('error="download_url kein url nicht erlaubt"');
+    expect(text).toContain("entries=2 skipped=3");
+  });
+});

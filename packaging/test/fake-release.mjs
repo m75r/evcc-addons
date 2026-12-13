@@ -1,4 +1,5 @@
 // Fake für GitHub releases/latest im Test-Container: node fake-release.mjs <port> <release.json> <paketverzeichnis>
+// /api/auth/status antwortet "true" (angemeldeter evcc-Admin)
 // /releases/latest liefert die JSON-Datei (bei jeder Anfrage neu gelesen), /download/<name> eine Datei des Verzeichnisses
 import { readFile } from "node:fs/promises";
 import http from "node:http";
@@ -15,6 +16,8 @@ function fileFor(path) {
 
 async function respond(res, path) {
   if (path === "/health") return void res.writeHead(200).end("ok");
+  // Fake-evcc für die Login-Prüfung des Proxys (systemd.test.ts)
+  if (path === "/api/auth/status") return void res.writeHead(200).end("true");
   const file = fileFor(path);
   if (!file) return void res.writeHead(404).end("not found");
   try {

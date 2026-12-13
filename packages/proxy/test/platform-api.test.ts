@@ -186,8 +186,7 @@ async function installPaths(overrides: Partial<PlatformPaths> = {}): Promise<Pla
     updaterScript: join(dir, "opt/updater.mjs"),
     unitFile: join(dir, "evcc-addons-update.path"),
     statusFile: join(dir, "state/status.json"),
-    requestFile: join(dir, "data/update/request.json"),
-    watchedRequestFile: join(dir, "data/update/request.json"),
+    requestFile: join(dir, "request/request.json"),
     ...overrides,
   };
   for (const file of [paths.updaterScript, paths.unitFile]) {
@@ -195,6 +194,8 @@ async function installPaths(overrides: Partial<PlatformPaths> = {}): Promise<Pla
     await mkdir(join(file, ".."), { recursive: true });
     await writeFile(file, "");
   }
+  // Anforderungsverzeichnis wie von postinstall.sh angelegt
+  if (paths.requestFile.startsWith(dir)) await mkdir(join(paths.requestFile, ".."));
   return paths;
 }
 
@@ -244,7 +245,7 @@ describe("Installation aus dem Popup", () => {
     await writeFile(paths.statusFile, JSON.stringify({ id, state, version: "2.2.0", at }));
   }
 
-  it("meldet canInstall nur mit Updater, Path-Unit und überwachter Anforderung", async () => {
+  it("meldet canInstall nur mit Updater, Path-Unit und Anforderungsverzeichnis", async () => {
     publishRelease("v2.2.0");
     await startInstaller();
     expect((await get()).canInstall).toBe(true);
@@ -253,7 +254,7 @@ describe("Installation aus dem Popup", () => {
       { updaterScript: null },
       { updaterScript: "/fehlt/updater.mjs" },
       { unitFile: "/fehlt/evcc-addons-update.path" },
-      { watchedRequestFile: "/var/lib/evcc-addons/update/request.json" },
+      { requestFile: "/fehlt/request/request.json" },
     ]) {
       await startInstaller(overrides);
       expect((await get()).canInstall).toBe(false);
@@ -262,14 +263,13 @@ describe("Installation aus dem Popup", () => {
   });
 
   it("liefert im Test (nicht unter /opt/evcc-addons) keinen updaterScript", () => {
-    expect(defaultPlatformPaths("/var/lib/evcc-addons")).toEqual({
+    expect(defaultPlatformPaths()).toEqual({
       updaterScript: null,
       unitFile: "/usr/lib/systemd/system/evcc-addons-update.path",
       statusFile: "/var/lib/evcc-addons-update/status.json",
-      requestFile: "/var/lib/evcc-addons/update/request.json",
-      watchedRequestFile: "/var/lib/evcc-addons/update/request.json",
+      requestFile: "/var/lib/evcc-addons-update/request/request.json",
     });
-    expect(defaultPlatformPaths("/data", "/opt/evcc-addons").updaterScript).toBe(
+    expect(defaultPlatformPaths("/opt/evcc-addons").updaterScript).toBe(
       "/opt/evcc-addons/updater.mjs",
     );
   });

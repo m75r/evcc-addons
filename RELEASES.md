@@ -2,6 +2,20 @@
 
 Was sich in den einzelnen Versionen von evcc-addons für dich ändert. Installation und Update stehen in der [README](README.md#installation-auf-dem-raspberry-pi).
 
+## 2.2.5 (2026-12-13)
+
+**evcc-addons ist besser abgesichert.**
+
+- Fremde Webseiten können auf der Seite „Addons“ keine Startfehler mehr setzen oder löschen.
+- Fehlermeldungen verraten keine internen Details wie Dateipfade mehr. Die Details stehen im Journal (`journalctl -u evcc-addons`).
+- Dateien deaktivierter Addons lassen sich nicht mehr abrufen.
+- evcc-addons läuft in einer strengeren Sandbox des Systems, auch der Dienst für Updates ist abgesichert. Update-Anforderungen liegen jetzt in einem Verzeichnis, das root gehört (`/var/lib/evcc-addons-update/request`); das alte Verzeichnis `/var/lib/evcc-addons/update` wird beim Update entfernt.
+- Einträge des Marketplace lädt evcc-addons nur noch von GitHub.
+
+Für Addon-Entwickler: `server.auth.check()` liefert bei Anfragen fremder Seiten jetzt `false`, wie `server.auth.require()`.
+
+Das Update geht wie gewohnt über „Aktualisieren“ auf der Seite „Addons“.
+
 ## 2.2.4 (2026-12-13)
 
 **Änderungen in evcc werden über evcc-addons wieder gespeichert.** Seit evcc 0.320.0 lehnte evcc über evcc-addons jede Änderung ab, z. B. Ladeplan aktivieren, Modus oder Limits umstellen. evcc zeigte dazu eine Fehlermeldung mit „403“, und nach dem Schließen eines Fensters war die Änderung weg. Mit 2.2.4 funktioniert das wieder.

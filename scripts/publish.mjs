@@ -1,11 +1,12 @@
 // Veröffentlicht die getaggte Version auf GitHub, nach /release-commit (Commit und Tag gibt es schon).
 // Aufruf: bin/release.sh [--push] [--skip-addons] [--skip-tests] oder npm run release -- <Schalter>
 //
-// Ohne --push ein reiner Prüflauf: Vorbedingungen, lint, test, e2e, test:package (baut .deb und SDK-Tarball),
-// jedes Addon gegen den neuen Tarball, Assets älterer Tags ohne Release.
+// Ohne --push ein reiner Prüflauf: Vorbedingungen, npm audit (high/critical), lint, test, e2e, test:package
+// (baut .deb und SDK-Tarball), jedes Addon gegen den neuen Tarball, Assets älterer Tags ohne Release.
 // Mit --push danach: main und Tags pushen, je Tag ein Release (Entwurf, Assets, veröffentlichen), Prüfung
 // von releases/latest, dann die Addon-Repos auf das neue SDK heben.
 // --skip-addons lässt die Addon-Repos ganz aus, --skip-tests die E2E-Tests (Plattform und Addons).
+import { debAssetName } from "@evcc-addons/sdk/internal";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -18,10 +19,10 @@ import {
 import { assertGhReady, publishRelease, releaseState, verifyLatest } from "./publish/github.mjs";
 import {
   absoluteLinks,
-  debFileName,
   parseOptions,
   pendingTags,
   releaseSection,
+  remoteCheckError,
   repoSlug,
   sdkFileName,
 } from "./publish/lib.mjs";
@@ -32,10 +33,11 @@ const root = resolve(import.meta.dirname, "..");
 const USAGE = `bin/release.sh [--push] [--skip-addons] [--skip-tests]
 (oder npm run release -- <Schalter>)
 
-  (ohne)          Prüflauf mit Addons: nichts wird gepusht oder veröffentlicht
+  (ohne)          Prüflauf mit Addons: nichts wird gepusht oder veröffentlicht; beginnt mit
+                  npm audit --audit-level=high (bricht bei high/critical ab)
   --push          main und Tags pushen, Releases auf GitHub veröffentlichen, Addons auf das neue SDK heben
   --skip-addons   Addon-Repos weder testen noch auf das neue SDK heben
-  --skip-tests    E2E-Tests von Plattform und Addons überspringen (lint, test, test:package laufen)
+  --skip-tests    E2E-Tests von Plattform und Addons überspringen (audit, lint, test, test:package laufen)
 `;
 
 const git = (...args) => capture("git", args, root);
@@ -57,7 +59,7 @@ function checkRemote() {
   try {
     git("merge-base", "--is-ancestor", "origin/main", "HEAD");
   } catch (err) {
-    throw new Error("origin/main enthält Commits, die lokal fehlen (erst pullen)", { cause: err });
+    throw remoteCheckError(err);
   }
 }
 
@@ -84,6 +86,9 @@ function planReleases(slug, version, strict) {
 
 /** Alles, was vor einer Veröffentlichung grün sein muss; test:package baut die Assets */
 function verifyPlatform(skipE2e) {
+  // Bekannte Schwachstellen (high/critical) in Abhängigkeiten stoppen den Prüflauf
+  step("npm audit --audit-level=high");
+  run("npm", ["audit", "--audit-level=high"], root);
   const scripts = skipE2e
     ? ["lint", "test", "test:package"]
     : ["lint", "test", "e2e", "test:package"];
@@ -95,7 +100,7 @@ function verifyPlatform(skipE2e) {
 }
 
 function assetNames(version) {
-  return [debFileName(version), sdkFileName(version)];
+  return [debAssetName(version), sdkFileName(version)];
 }
 
 /** Assets der HEAD-Version aus dist/ (von test:package frisch gebaut) */

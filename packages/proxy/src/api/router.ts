@@ -1,19 +1,18 @@
 // Routing für /addons-api/* und Abbildung von Fehlern auf HTTP-Status
+import { HttpError, INTERNAL_ERROR_MESSAGE, matchRoute } from "@evcc-addons/sdk/internal";
+import { sendError } from "@evcc-addons/sdk/internal/node";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { AddonError } from "../addons/errors.js";
-import { ServerAddonError } from "../addons/server-error.js";
-import { sendError } from "../http/json.js";
 import { redactPath } from "../http/redact.js";
-import { errorMessage, safeDecode } from "../util.js";
+import { errorMessage } from "../util.js";
 import type { ApiContext, Route } from "./context.js";
 
 export type ApiRouter = (req: IncomingMessage, res: ServerResponse, path: string) => Promise<void>;
 
 export function createApiRouter(routes: Route[], ctx: ApiContext): ApiRouter {
   return async (req, res, path) => {
-    const match = findRoute(routes, req.method ?? "GET", path);
+    const match = matchRoute(routes, req.method ?? "GET", path);
     if (!match) return sendError(res, 404, "not-found", `Unbekannter Pfad ${path}`);
-    if (match === "method")
+    if (match === "method-not-allowed")
       return sendError(res, 405, "method-not-allowed", `${req.method} nicht erlaubt`);
     try {
       await match.route.handler(req, res, ctx, match.params);
@@ -21,19 +20,6 @@ export function createApiRouter(routes: Route[], ctx: ApiContext): ApiRouter {
       handleApiError(req, res, err, ctx);
     }
   };
-}
-
-function findRoute(routes: Route[], method: string, path: string) {
-  let pathMatched = false;
-  for (const route of routes) {
-    const result = route.pattern.exec(path);
-    if (!result) continue;
-    pathMatched = true;
-    if (route.method !== "*" && route.method !== method) continue;
-    const params = result.slice(1).map(safeDecode);
-    return { route, params };
-  }
-  return pathMatched ? ("method" as const) : undefined;
 }
 
 const LINGER_MS = 5000;
@@ -60,18 +46,17 @@ export function handleApiError(
   err: unknown,
   ctx: ApiContext,
 ): void {
-  if (res.headersSent) {
-    ctx.logger.error("api response failed", {
-      path: redactPath(req.url),
-      error: errorMessage(err),
-    });
-    res.destroy();
-    return;
-  }
-  if (!(err instanceof AddonError) && !(err instanceof ServerAddonError)) {
+  if (res.headersSent) return abortResponse(req, res, err, ctx);
+  if (!(err instanceof HttpError)) {
     ctx.logger.error("api request failed", { path: redactPath(req.url), error: errorMessage(err) });
-    return sendError(res, 500, "internal", `Interner Fehler: ${errorMessage(err)}`);
+    return sendError(res, 500, "internal", INTERNAL_ERROR_MESSAGE);
   }
   if (!req.complete) lingerAfterResponse(req, res);
   sendError(res, err.status, err.code, err.message);
+}
+
+/** Antwort schon begonnen: Fehler loggen und Verbindung schließen */
+function abortResponse(req: IncomingMessage, res: ServerResponse, err: unknown, ctx: ApiContext) {
+  ctx.logger.error("api response failed", { path: redactPath(req.url), error: errorMessage(err) });
+  res.destroy();
 }

@@ -4,4 +4,6 @@
 set -e
 
 cd "$(dirname "$0")/.."
+# SDK bauen: scripts/publish importiert @evcc-addons/sdk/internal aus dist
+npm run --silent build -w @evcc-addons/sdk
 exec node scripts/publish.mjs "$@"

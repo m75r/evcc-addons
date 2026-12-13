@@ -1,4 +1,5 @@
 // Ausgehende HTTP-Abrufe des Katalogs mit Timeout und Größenlimit
+import { HttpError } from "@evcc-addons/sdk/internal";
 import { AddonError, type AddonErrorCode } from "../addons/errors.js";
 import { fetchErrorMessage } from "../util.js";
 import { VERSION } from "../version.js";
@@ -57,7 +58,7 @@ async function readLimited(res: Response, opts: FetchOptions): Promise<Uint8Arra
   try {
     return await readChunks(reader, opts);
   } catch (err) {
-    if (err instanceof AddonError) throw err;
+    if (err instanceof HttpError) throw err;
     throw new AddonError(opts.code, fetchErrorMessage(err, opts.timeoutMs));
   }
 }

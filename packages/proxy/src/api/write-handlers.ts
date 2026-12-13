@@ -1,13 +1,13 @@
 // Schreibende Endpunkte (nur für angemeldete evcc-Admins) und Sitzungsstatus
+import { HttpError, isRecord, type InstallDto, type SessionDto } from "@evcc-addons/sdk/internal";
+import { readBody, readJson, sendJson } from "@evcc-addons/sdk/internal/node";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { AddonError } from "../addons/errors.js";
 import type { InstallResult } from "../addons/store.js";
-import { readBody, readJsonBody } from "../http/body.js";
-import { sendJson } from "../http/json.js";
 import type { LogFields } from "../logger.js";
-import { isRecord } from "../util.js";
 import { checkAdmin, requireAdmin } from "./auth.js";
 import type { ApiContext, Route } from "./context.js";
+import { requireMediaType } from "./media-type.js";
 import { toAddonDto } from "./read-handlers.js";
 
 const ZIP_TYPES = ["application/zip", "application/octet-stream", "application/x-zip-compressed"];
@@ -15,23 +15,18 @@ const JSON_BODY_LIMIT = 4096;
 
 async function session(req: IncomingMessage, res: ServerResponse, ctx: ApiContext) {
   const result = await checkAdmin(req, ctx.config.evccUrl);
-  sendJson(res, 200, { canManage: result.ok, reason: result.ok ? null : result.code });
+  const reason = result.ok ? null : result.code;
+  sendJson(res, 200, { canManage: result.ok, reason } satisfies SessionDto);
 }
 
 async function install(req: IncomingMessage, res: ServerResponse, ctx: ApiContext) {
   await requireAdmin(req, ctx.config.evccUrl);
-  const type = String(req.headers["content-type"] ?? "")
-    .split(";")[0]
-    .trim()
-    .toLowerCase();
-  if (!ZIP_TYPES.includes(type)) {
-    throw new AddonError("unsupported-media-type", "Erwartet eine ZIP-Datei (application/zip)");
-  }
+  requireMediaType(req, ZIP_TYPES, "Erwartet eine ZIP-Datei (application/zip)");
   try {
     const result = await ctx.store.install(await readBody(req, ctx.config.maxUploadBytes));
     await respondInstalled(res, ctx, result);
   } catch (err) {
-    if (err instanceof AddonError) {
+    if (err instanceof HttpError) {
       ctx.logger.warn("addon install rejected", { code: err.code, ...err.details });
     }
     throw err;
@@ -50,12 +45,15 @@ export async function respondInstalled(
   const previous = previousVersion ?? undefined;
   ctx.logger.info("addon installed", { id, version, previous, ...fields });
   await ctx.serverAddons.sync(id);
-  sendJson(res, 201, { addon: toAddonDto(addon, ctx.status), previousVersion });
+  sendJson(res, 201, {
+    addon: toAddonDto(addon, ctx.status),
+    previousVersion,
+  } satisfies InstallDto);
 }
 
 async function toggle(req: IncomingMessage, res: ServerResponse, ctx: ApiContext, [id]: string[]) {
   await requireAdmin(req, ctx.config.evccUrl);
-  const body = await readJsonBody(req, JSON_BODY_LIMIT);
+  const body = await readJson(req, JSON_BODY_LIMIT);
   if (!isRecord(body) || typeof body.enabled !== "boolean") {
     throw new AddonError("body-invalid", "Erwartet { enabled: boolean }");
   }
@@ -72,7 +70,7 @@ async function saveSettings(
   [id]: string[],
 ) {
   await requireAdmin(req, ctx.config.evccUrl);
-  const body = await readJsonBody(req, JSON_BODY_LIMIT);
+  const body = await readJson(req, JSON_BODY_LIMIT);
   if (!isRecord(body) || !isRecord(body.values)) {
     throw new AddonError("body-invalid", "Erwartet { values: { … } }");
   }

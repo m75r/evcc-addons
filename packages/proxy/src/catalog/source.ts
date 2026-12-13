@@ -1,7 +1,8 @@
 // Katalog aus dem Verzeichnis addons/ (GitHub-Contents-API), im Speicher zwischengespeichert
+import { isRecord } from "@evcc-addons/sdk/internal";
 import { AddonError } from "../addons/errors.js";
 import type { Logger } from "../logger.js";
-import { errorMessage, isRecord } from "../util.js";
+import { errorMessage } from "../util.js";
 import { parseCatalogFile, type CatalogEntry } from "./entry.js";
 import { fetchText } from "./http.js";
 
@@ -22,6 +23,8 @@ interface ListingFile {
   downloadUrl: string;
 }
 
+/** Katalogdateien kommen von GitHub (Contents-API → raw.githubusercontent.com) oder vom Host der Listing-URL */
+const RAW_ORIGIN = "https://raw.githubusercontent.com";
 const TIMEOUT_MS = 10_000;
 const LISTING_MAX_BYTES = 1024 * 1024;
 const FILE_MAX_BYTES = 64 * 1024;
@@ -98,6 +101,7 @@ export class CatalogSource {
   }
 
   private async loadFile(file: ListingFile): Promise<CatalogEntry> {
+    assertAllowedOrigin(file.downloadUrl, this.opts.url);
     const text = await fetchText(file.downloadUrl, {
       code: "catalog-invalid",
       timeoutMs: TIMEOUT_MS,
@@ -105,6 +109,21 @@ export class CatalogSource {
       fetch: this.opts.fetch,
     });
     return parseCatalogFile(text, file.name);
+  }
+}
+
+/** Wirft `catalog-invalid`, wenn `download_url` weder auf raw.githubusercontent.com noch zum Listing zeigt */
+function assertAllowedOrigin(downloadUrl: string, listingUrl: string): void {
+  const origin = originOf(downloadUrl);
+  if (origin !== null && (origin === RAW_ORIGIN || origin === originOf(listingUrl))) return;
+  throw new AddonError("catalog-invalid", `download_url ${origin ?? downloadUrl} nicht erlaubt`);
+}
+
+function originOf(url: string): string | null {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
   }
 }
 

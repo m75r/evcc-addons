@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AddonError } from "../src/addons/errors.js";
-import { debAssetName, isDebAsset, parseRelease } from "../src/platform/release.js";
+import { isDebAsset, parseRelease } from "../src/platform/release.js";
 import { releaseJson } from "./release-fixtures.js";
 
 const HTTPS_URL = "https://api.github.com/repos/m75r/evcc-addons/releases/latest";
@@ -95,10 +95,5 @@ describe("Asset-Namen", () => {
     expect(isDebAsset("evcc-addons_2.2.0_all.deb", "2.2.0")).toBe(true);
     expect(isDebAsset("evcc-addons_2.2.0_arm64.deb", "2.2.0")).toBe(false);
     expect(isDebAsset("evcc-addons-sdk-2.2.0.tgz", "2.2.0")).toBe(false);
-  });
-
-  it("schreibt den Dateinamen wie nfpm", () => {
-    expect(debAssetName("2.2.0")).toBe("evcc-addons_2.2.0_all.deb");
-    expect(debAssetName("2.2.0-rc.1")).toBe("evcc-addons_2.2.0~rc.1_all.deb");
   });
 });

@@ -78,6 +78,8 @@ describe("Installation (node:22-bookworm-slim)", () => {
     const output = inContainer("node:22-bookworm-slim", SMOKE_TEST);
     expect(output).toContain("user=evcc-addons");
     expect(output).toContain("owner=evcc-addons");
+    expect(output).toContain("requestdir=root:evcc-addons 1730");
+    expect(output).toContain("watch=PathExists=/var/lib/evcc-addons-update/request/request.json");
     expect(output).toContain('health={"status":"ok","version":"' + VERSION + '"}');
     expect(output).toContain("loader=200");
     expect(output).toContain("addons=server-addon");
@@ -148,6 +150,8 @@ set -e
 dpkg -i --force-depends /pkg/${DEB}
 echo "user=$(getent passwd evcc-addons | cut -d: -f1)"
 echo "owner=$(stat -c %U /var/lib/evcc-addons)"
+echo "requestdir=$(stat -c '%U:%G %a' /var/lib/evcc-addons-update/request)"
+echo "watch=$(grep '^PathExists=' /usr/lib/systemd/system/evcc-addons-update.path)"
 su -s /bin/sh evcc-addons -c "node /opt/evcc-addons/server.mjs install --config /etc/evcc-addons/config.json /fixtures/server-addon-0.1.0.zip"
 su -s /bin/sh evcc-addons -c "exec node /opt/evcc-addons/server.mjs --config /etc/evcc-addons/config.json" > /tmp/proxy.log 2>&1 &
 PROXY=$!
@@ -171,5 +175,5 @@ node -e '
 kill $PROXY
 sleep 1
 dpkg --purge evcc-addons
-if [ -e /var/lib/evcc-addons ]; then echo "purged=no"; else echo "purged=yes"; fi
+if [ -e /var/lib/evcc-addons ] || [ -e /var/lib/evcc-addons-update ]; then echo "purged=no"; else echo "purged=yes"; fi
 `;

@@ -1,20 +1,8 @@
 // Anforderung (Proxy → Root-Updater) und Status (Updater → Proxy) der Plattform-Aktualisierung
-import { randomBytes } from "node:crypto";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { VERSION_PATTERN } from "../addons/manifest.js";
-import { isRecord } from "../util.js";
+import { VERSION_PATTERN, isRecord, type UpdateStatus } from "@evcc-addons/sdk/internal";
+import { writeAtomic } from "../fs.js";
 
-export type UpdateState = "downloading" | "installing" | "done" | "failed";
-
-export interface UpdateStatus {
-  id: string;
-  state: UpdateState;
-  version: string;
-  message?: string;
-  /** ISO-Zeitpunkt der letzten Änderung */
-  at: string;
-}
+export type UpdateState = UpdateStatus["state"];
 
 export interface UpdateRequest {
   /** /^[0-9a-f]{8,32}$/ */
@@ -23,10 +11,15 @@ export interface UpdateRequest {
   version: string;
 }
 
-/** Relativ zu dataDir; die Path-Unit überwacht /var/lib/evcc-addons/update/request.json */
-export const UPDATE_REQUEST_FILE = "update/request.json";
-/** StateDirectory des Updaters, gehört root */
+/** StateDirectory des Updaters, gehört root (root:root 0755) */
 export const UPDATE_STATUS_DIR = "/var/lib/evcc-addons-update";
+/**
+ * Anforderungsverzeichnis (root:evcc-addons 1730, angelegt von postinstall.sh): Der Proxy darf darin nur
+ * Dateien anlegen, das Verzeichnis selbst aber weder ersetzen noch umbenennen. Die Path-Unit überwacht
+ * `UPDATE_REQUEST_DIR/UPDATE_REQUEST_FILE`.
+ */
+export const UPDATE_REQUEST_DIR = `${UPDATE_STATUS_DIR}/request`;
+export const UPDATE_REQUEST_FILE = "request.json";
 export const UPDATE_STATUS_FILE = "status.json";
 
 const ID_PATTERN = /^[0-9a-f]{8,32}$/;
@@ -82,24 +75,4 @@ function isStatusRecord(
  */
 export async function writeUpdateStatus(dir: string, status: UpdateStatus): Promise<void> {
   await writeAtomic(dir, UPDATE_STATUS_FILE, JSON.stringify(status) + "\n", 0o755);
-}
-
-/** Temp-Datei mit `wx` (folgt keinem vorhandenen Symlink), Modus 0644, dann `rename` */
-export async function writeAtomic(
-  dir: string,
-  name: string,
-  content: string,
-  dirMode: number,
-): Promise<void> {
-  const tmp = join(dir, `${name}.${randomBytes(6).toString("hex")}.tmp`);
-  try {
-    await mkdir(dir, { recursive: true, mode: dirMode });
-    await writeFile(tmp, content, { flag: "wx", mode: 0o644 });
-    await rename(tmp, join(dir, name));
-  } catch (err) {
-    await rm(tmp, { force: true });
-    throw new Error(`${join(dir, name)} nicht geschrieben: ${(err as Error).message}`, {
-      cause: err,
-    });
-  }
 }

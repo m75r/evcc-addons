@@ -1,13 +1,13 @@
+import { HttpError } from "@evcc-addons/sdk/internal";
 import { describe, expect, it } from "vitest";
-import { AddonError } from "../src/addons/errors.js";
 import { parseCatalogFile } from "../src/catalog/entry.js";
 import { catalogYaml } from "./catalog-fixtures.js";
 
-function parseError(text: string, fileName = "hello.yaml"): AddonError {
+function parseError(text: string, fileName = "hello.yaml"): HttpError {
   try {
     parseCatalogFile(text, fileName);
   } catch (err) {
-    if (err instanceof AddonError) return err;
+    if (err instanceof HttpError) return err;
     throw err;
   }
   throw new Error("kein Fehler");

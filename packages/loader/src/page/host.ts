@@ -97,7 +97,7 @@ export class PageHost {
       const cleanup = entry.mount(el, subPath);
       if (typeof cleanup === "function") this.cleanup = { fn: cleanup, entry };
     } catch (err) {
-      this.renderMessage(`${t("page.mountError", this.locale())} ${errorText(err)}`, true);
+      this.renderMessage(`${t("page.mountError", this.locale())} ${describeError(err)}`, true);
       entry.onError?.(err);
     }
   }
@@ -143,6 +143,7 @@ function pageHeader(title: string): HTMLElement {
   return header;
 }
 
-export function errorText(err: unknown): string {
+/** Fehler als „Name: Meldung“ für Statusmeldungen der Addons (ohne Übersetzung, vgl. manager/errors.ts) */
+export function describeError(err: unknown): string {
   return err instanceof Error ? `${err.name}: ${err.message}` : String(err);
 }

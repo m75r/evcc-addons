@@ -14,7 +14,7 @@ import {
 } from "./legacy.js";
 
 const DEB = `evcc-addons_${VERSION}_all.deb`;
-const CASES = ["symlink", "wrongversion", "digest", "dependency", "success"] as const;
+const CASES = ["symlink", "wrongversion", "digest", "dependency", "owner", "success"] as const;
 type Case = (typeof CASES)[number];
 
 function inContainer(script: string): string {
@@ -53,7 +53,8 @@ function parseOutput(output: string): Record<Case, Record<string, string>> {
 const SCRIPT = `
 set -e
 CONFIG=/etc/evcc-addons/config.json
-REQ=/var/lib/evcc-addons/update/request.json
+REQDIR=/var/lib/evcc-addons-update/request
+REQ=$REQDIR/request.json
 SHA=$(sha256sum /pkg/${DEB} | cut -d' ' -f1)
 
 # Dummy-Paket nodejs in Version $1 (ohne Dateien)
@@ -88,7 +89,9 @@ update() {
 dummy_nodejs 22.0.0
 dpkg -i /legacy/${LEGACY_DEB} > /dev/null
 su -s /bin/sh evcc-addons -c "node /opt/evcc-addons/server.mjs install --config $CONFIG /opt/evcc-addons/addons/consumers-1.1.0.zip" > /dev/null
-mkdir -p /var/lib/evcc-addons/update
+# Anforderungsverzeichnis wie postinstall.sh dieser Version (1.2.1 kennt es nicht)
+install -d -o root -g root -m 0755 /var/lib/evcc-addons-update
+install -d -o root -g evcc-addons -m 1730 $REQDIR
 
 # Eigene Änderung an der Konfiguration; dpkg soll auch ein geändertes Paket-Conffile sehen
 node -e '
@@ -126,6 +129,14 @@ dummy_nodejs 18.0.0
 request aaaa0003 ${VERSION}
 update dependency
 dummy_nodejs 22.0.0
+
+# Verzeichnis gehört dem Dienst-User: Anforderung bleibt liegen, root löscht darin nichts
+chown evcc-addons $REQDIR
+request aaaa0004 ${VERSION}
+update owner
+chown root $REQDIR
+chmod 1730 $REQDIR
+rm -f $REQ
 
 request 0123abcd ${VERSION}
 update success
@@ -174,6 +185,16 @@ describe(`Self-Update ${"1.2.1"} → ${VERSION} (node:22-bookworm-slim)`, () => 
     const status = JSON.parse(result.dependency.status) as { state: string; message: string };
     expect(status.state).toBe("failed");
     expect(status.message).toMatch(/würde weitere Pakete ändern|apt-get install fehlgeschlagen/);
+  });
+
+  it("lässt eine Anforderung in einem Verzeichnis, das nicht root gehört, unangetastet", () => {
+    expect(result.owner).toMatchObject({
+      exit: "1",
+      status: "none",
+      request: "yes",
+      version: "1.2.1",
+    });
+    expect(result.owner.log).toContain("/var/lib/evcc-addons-update/request gehört nicht uid 0");
   });
 
   it("aktualisiert mit Conffile-Konflikt, behält Konfiguration und Addons", () => {

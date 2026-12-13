@@ -47,10 +47,16 @@ function useEscape(onClose: () => void): void {
   }, []);
 }
 
-export function Modal(props: ModalProps) {
+/** Ref auf den Dialog mit Fokus, `body.modal-open` und Escape */
+function useModal(onClose: () => void): RefObject<HTMLDivElement | null> {
   const dialog = useRef<HTMLDivElement>(null);
   useModalEffects(dialog);
-  useEscape(props.onClose);
+  useEscape(onClose);
+  return dialog;
+}
+
+export function Modal(props: ModalProps) {
+  const dialog = useModal(props.onClose);
   return (
     <>
       <div
@@ -63,18 +69,24 @@ export function Modal(props: ModalProps) {
         data-testid={props.testId}
         onClick={(e) => e.target === e.currentTarget && props.onClose()}
       >
-        <div
-          class={`modal-dialog modal-dialog-centered${props.size ? ` modal-${props.size}` : ""}`}
-          role="document"
-        >
-          <div class="modal-content">
-            <ModalHeader {...props} />
-            <div class="modal-body">{props.children}</div>
-          </div>
-        </div>
+        <ModalDialog {...props} />
       </div>
       <div class="modal-backdrop fade show" />
     </>
+  );
+}
+
+function ModalDialog(props: ModalProps) {
+  return (
+    <div
+      class={`modal-dialog modal-dialog-centered${props.size ? ` modal-${props.size}` : ""}`}
+      role="document"
+    >
+      <div class="modal-content">
+        <ModalHeader {...props} />
+        <div class="modal-body">{props.children}</div>
+      </div>
+    </div>
   );
 }
 

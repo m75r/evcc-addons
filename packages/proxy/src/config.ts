@@ -1,8 +1,9 @@
 // Laden und Prüfen der Proxy-Konfiguration (config.json)
+import { isRecord } from "@evcc-addons/sdk/internal";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { errorMessage, isRecord } from "./util.js";
+import { errorMessage } from "./util.js";
 
 export type LogLevel = "info" | "debug";
 

@@ -1,7 +1,8 @@
 // HTTP-Server des Proxys: Routing der eigenen Präfixe, alles andere geht an evcc
+import { HttpError } from "@evcc-addons/sdk/internal";
+import { sendError } from "@evcc-addons/sdk/internal/node";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { AddonError } from "./addons/errors.js";
 import { migrateLegacySwitches } from "./addons/legacy-migration.js";
 import { ServerAddonHost } from "./addons/server-host.js";
 import { StatusRegistry } from "./addons/status.js";
@@ -14,7 +15,6 @@ import { createApiRouter, type ApiRouter } from "./api/router.js";
 import { catalogRoutes } from "./catalog/api.js";
 import { CatalogSource } from "./catalog/source.js";
 import type { ProxyConfig } from "./config.js";
-import { sendError } from "./http/json.js";
 import { redactPath } from "./http/redact.js";
 import type { Logger } from "./logger.js";
 import { platformRoutes } from "./platform/api.js";
@@ -48,28 +48,10 @@ const STATIC_PREFIX = "/addons-static/";
 const API_PREFIX = "/addons-api/";
 
 export function createProxyServer(config: ProxyConfig, deps: ProxyDeps): ProxyServer {
-  const target = new URL(config.evccUrl);
   const tracker = new UpgradeTracker();
-  const api = createApiContext(config, deps);
-  const ctx: RequestContext = {
-    config,
-    logger: deps.logger,
-    target,
-    api,
-    router: createApiRouter(
-      [...readRoutes, ...writeRoutes, ...catalogRoutes, ...platformRoutes, ...extRoutes],
-      api,
-    ),
-  };
-  const server = http.createServer((req, res) => {
-    logRequest(req, res, deps.logger);
-    handleRequest(req, res, ctx).catch((err: unknown) =>
-      handleFailure(res, err, deps.logger, req.url),
-    );
-  });
-  server.on("upgrade", (req: IncomingMessage, socket, head: Buffer) =>
-    forwardUpgrade(req, socket, head, target, { logger: deps.logger, tracker }),
-  );
+  const ctx = createRequestContext(config, deps);
+  const { api } = ctx;
+  const server = createHttpServer(ctx, tracker);
   return {
     server,
     store: api.store,
@@ -78,6 +60,31 @@ export function createProxyServer(config: ProxyConfig, deps: ProxyDeps): ProxySe
     listen: () => listen(server, config, api),
     stop: () => stop(server, tracker, api),
   };
+}
+
+function createRequestContext(config: ProxyConfig, deps: ProxyDeps): RequestContext {
+  const api = createApiContext(config, deps);
+  const routes = [...readRoutes, ...writeRoutes, ...catalogRoutes, ...platformRoutes, ...extRoutes];
+  return {
+    config,
+    logger: deps.logger,
+    target: new URL(config.evccUrl),
+    api,
+    router: createApiRouter(routes, api),
+  };
+}
+
+/** HTTP-Server mit Request-Handler (Fehlergrenze) und Weiterleitung von WebSocket-Upgrades */
+function createHttpServer(ctx: RequestContext, tracker: UpgradeTracker): http.Server {
+  const { logger, target } = ctx;
+  const server = http.createServer((req, res) => {
+    logRequest(req, res, logger);
+    handleRequest(req, res, ctx).catch((err: unknown) => handleFailure(res, err, logger, req.url));
+  });
+  server.on("upgrade", (req: IncomingMessage, socket, head: Buffer) =>
+    forwardUpgrade(req, socket, head, target, { logger, tracker }),
+  );
+  return server;
 }
 
 interface RequestContext {
@@ -112,7 +119,7 @@ function createPlatformService(config: ProxyConfig, deps: ProxyDeps): PlatformSe
     releaseUrl: config.releaseUrl,
     currentVersion: VERSION,
     logger: deps.logger,
-    paths: defaultPlatformPaths(config.dataDir),
+    paths: defaultPlatformPaths(),
   });
 }
 
@@ -128,7 +135,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, ctx: Req
   forwardRequest(req, res, ctx.target, { logger: ctx.logger, transformHtml });
 }
 
-/** /addons-static/<id>/<pfad> nur für installierte Addons */
+/** /addons-static/<id>/<pfad> nur für installierte und aktive Addons (der Loader lädt nur diese) */
 async function serveAddonFile(
   req: IncomingMessage,
   res: ServerResponse,
@@ -136,14 +143,16 @@ async function serveAddonFile(
   path: string,
 ): Promise<void> {
   const [id, ...rest] = path.slice(STATIC_PREFIX.length).split("/");
+  let enabled: boolean;
   try {
-    await ctx.api.store.get(id);
+    enabled = (await ctx.api.store.get(id)).enabled;
   } catch (err) {
-    if (err instanceof AddonError && err.code === "not-found") {
+    if (err instanceof HttpError && err.code === "not-found") {
       return sendError(res, 404, "not-found", `Addon ${id} ist nicht installiert`);
     }
     throw err;
   }
+  if (!enabled) return sendError(res, 404, "not-found", `Addon ${id} ist nicht aktiv`);
   return serveFile(req, res, ctx.api.store.dirOf(id), rest.join("/"), ctx.logger);
 }
 

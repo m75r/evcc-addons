@@ -49,33 +49,57 @@ export interface FakeLoadpoints {
 }
 
 export async function startFakeEvcc(opts: FakeEvccOptions = {}, port = 0): Promise<FakeEvcc> {
-  const sockets = new Set<Duplex>();
-  const auth: FakeEvcc["auth"] = { mode: "cookie" };
-  const loadpoints: FakeLoadpoints = {
+  const state: FakeState = {
+    opts,
+    auth: { mode: "cookie" },
+    loadpoints: createLoadpoints(),
+    sockets: new Set<Duplex>(),
+  };
+  const server = createServer(state);
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+  const address = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    port: address.port,
+    sockets: state.sockets,
+    auth: state.auth,
+    loadpoints: state.loadpoints,
+    stop: () => stopServer(server, state.sockets),
+  };
+}
+
+/** Zustand eines Fake-evcc, geteilt von HTTP- und Upgrade-Handlern */
+interface FakeState {
+  opts: FakeEvccOptions;
+  auth: FakeEvcc["auth"];
+  loadpoints: FakeLoadpoints;
+  sockets: Set<Duplex>;
+}
+
+function createLoadpoints(): FakeLoadpoints {
+  return {
     titles: STATE.loadpoints.map((lp) => lp.title),
     consumers: [],
     modes: [],
     modeStatus: 200,
     modeDelayMs: 0,
   };
+}
+
+function createServer(state: FakeState): http.Server {
   const server = http.createServer((req, res) => {
     if (!crossOriginAllowed(req))
       return void res.writeHead(403).end("cross-origin request detected");
-    void handle(req, res, opts, auth, loadpoints);
+    handle(req, res, state).catch((err: unknown) => failRequest(res, err));
   });
-  server.on("upgrade", (req: IncomingMessage, socket: Duplex) =>
-    upgrade(req, socket, opts, sockets),
-  );
-  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
-  const address = server.address() as AddressInfo;
-  return {
-    url: `http://127.0.0.1:${address.port}`,
-    port: address.port,
-    sockets,
-    auth,
-    loadpoints,
-    stop: () => stopServer(server, sockets),
-  };
+  server.on("upgrade", (req: IncomingMessage, socket: Duplex) => upgrade(req, socket, state));
+  return server;
+}
+
+/** Fehler eines Handlers: 500 mit Meldung, nach gesendeten Headern Verbindung schließen */
+function failRequest(res: ServerResponse, err: unknown): void {
+  if (res.headersSent) return void res.destroy();
+  res.writeHead(500).end(err instanceof Error ? err.message : String(err));
 }
 
 function stopServer(server: http.Server, sockets: Set<Duplex>): Promise<void> {
@@ -86,45 +110,40 @@ function stopServer(server: http.Server, sockets: Set<Duplex>): Promise<void> {
   });
 }
 
-async function handle(
-  req: IncomingMessage,
-  res: ServerResponse,
-  opts: FakeEvccOptions,
-  auth: FakeEvcc["auth"],
-  loadpoints: FakeLoadpoints,
-) {
+async function handle(req: IncomingMessage, res: ServerResponse, state: FakeState) {
   const [path, query = ""] = (req.url ?? "/").split("?");
   if (req.method === "POST" && path === "/echo") return echo(req, res);
-  if (path === "/api/auth/status") return authStatus(req, res, auth);
+  if (path === "/api/auth/status") return authStatus(req, res, state.auth);
   if (req.method === "POST" && path === "/api/auth/login") return login(req, res);
-  if (path === "/") {
-    return send(req, res, opts.indexHtml ?? INDEX_HTML, {
-      "content-type": "text/html; charset=UTF-8",
-      etag: '"index-etag"',
-      "cache-control": "no-store",
-    });
-  }
-  if (path === "/slow") {
-    // Antwortet verzögert, damit der Client vorher abbrechen kann
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    return void res.writeHead(200, { "content-type": "text/plain" }).end("slow");
-  }
+  if (path === "/") return sendIndex(req, res, state.opts);
+  if (path === "/slow") return slow(res);
   const mode = /^\/api\/loadpoints\/(\d+)\/mode\/([a-z]+)$/.exec(path);
-  if (req.method === "POST" && mode) return setMode(res, loadpoints, Number(mode[1]), mode[2]);
-  if (path === "/api/state" && new URLSearchParams(query).get("jq") === CONSUMERS_JQ) {
-    return send(req, res, JSON.stringify(loadpoints.consumers), {
-      "content-type": "application/json",
-    });
+  if (req.method === "POST" && mode) {
+    return setMode(res, state.loadpoints, Number(mode[1]), mode[2]);
   }
-  if (path === "/api/state" && new URLSearchParams(query).get("jq") === TITLES_JQ) {
-    return send(req, res, JSON.stringify(loadpoints.titles), {
-      "content-type": "application/json",
-    });
-  }
-  if (path === "/api/state") {
-    return send(req, res, JSON.stringify(STATE), { "content-type": "application/json" });
-  }
+  if (path === "/api/state") return sendState(req, res, query, state.loadpoints);
   res.writeHead(404).end("not found");
+}
+
+function sendIndex(req: IncomingMessage, res: ServerResponse, opts: FakeEvccOptions) {
+  send(req, res, opts.indexHtml ?? INDEX_HTML, {
+    "content-type": "text/html; charset=UTF-8",
+    etag: '"index-etag"',
+    "cache-control": "no-store",
+  });
+}
+
+/** Antwortet verzögert, damit der Client vorher abbrechen kann */
+async function slow(res: ServerResponse) {
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  res.writeHead(200, { "content-type": "text/plain" }).end("slow");
+}
+
+/** `/api/state`: Titel bzw. Verbraucher je nach `jq`, sonst der ganze State */
+function sendState(req: IncomingMessage, res: ServerResponse, query: string, lps: FakeLoadpoints) {
+  const jq = new URLSearchParams(query).get("jq");
+  const body = jq === CONSUMERS_JQ ? lps.consumers : jq === TITLES_JQ ? lps.titles : STATE;
+  send(req, res, JSON.stringify(body), { "content-type": "application/json" });
 }
 
 const TITLES_JQ = "[.loadpoints[].title]";
@@ -180,23 +199,34 @@ async function login(req: IncomingMessage, res: ServerResponse) {
   res.writeHead(200, { "set-cookie": `${FAKE_COOKIE}; Path=/; HttpOnly` }).end();
 }
 
-function upgrade(
-  req: IncomingMessage,
-  socket: Duplex,
-  opts: FakeEvccOptions,
-  sockets: Set<Duplex>,
-) {
+function upgrade(req: IncomingMessage, socket: Duplex, state: FakeState) {
+  if (rejectUpgrade(req, socket, state.opts)) return;
+  state.sockets.add(socket);
+  socket.on("close", () => state.sockets.delete(socket));
+  socket.on("error", () => socket.destroy());
+  acceptUpgrade(req, socket);
+  socket.write(encodeFrame(1, Buffer.from(WS_WELCOME)));
+  let buffer: Buffer = Buffer.alloc(0);
+  socket.on("data", (chunk: Buffer) => {
+    buffer = Buffer.concat([buffer, chunk]);
+    buffer = consumeFrames(buffer, socket);
+  });
+}
+
+/** 400 ohne WebSocket-Upgrade (bzw. mit `rejectUpgrade`), 403 bei fremder Origin; `true`, wenn abgelehnt */
+function rejectUpgrade(req: IncomingMessage, socket: Duplex, opts: FakeEvccOptions): boolean {
   if (opts.rejectUpgrade || req.headers.upgrade?.toLowerCase() !== "websocket") {
     socket.end("HTTP/1.1 400 Bad Request\r\ncontent-length: 11\r\n\r\nbad request");
-    return;
+    return true;
   }
   if (!originMatchesHost(req)) {
     socket.end("HTTP/1.1 403 Forbidden\r\ncontent-length: 18\r\n\r\norigin not allowed");
-    return;
+    return true;
   }
-  sockets.add(socket);
-  socket.on("close", () => sockets.delete(socket));
-  socket.on("error", () => socket.destroy());
+  return false;
+}
+
+function acceptUpgrade(req: IncomingMessage, socket: Duplex) {
   const accept = createHash("sha1")
     .update(String(req.headers["sec-websocket-key"]) + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
     .digest("base64");
@@ -204,12 +234,6 @@ function upgrade(
     "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
       `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
   );
-  socket.write(encodeFrame(1, Buffer.from(WS_WELCOME)));
-  let buffer: Buffer = Buffer.alloc(0);
-  socket.on("data", (chunk: Buffer) => {
-    buffer = Buffer.concat([buffer, chunk]);
-    buffer = consumeFrames(buffer, socket);
-  });
 }
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -247,22 +271,34 @@ export function encodeFrame(opcode: number, payload: Buffer): Buffer {
 /** Verarbeitet vollständige Client-Frames: Text wird gespiegelt, Close beendet */
 function consumeFrames(input: Buffer, socket: Duplex): Buffer {
   let buffer: Buffer = input;
-  while (buffer.length >= 6) {
-    const opcode = buffer[0] & 0x0f;
-    let len = buffer[1] & 0x7f;
-    let offset = 2;
-    if (len === 126) {
-      len = buffer.readUInt16BE(2);
-      offset = 4;
-    }
-    if (buffer.length < offset + 4 + len) break;
-    const mask = buffer.subarray(offset, offset + 4);
-    const payload = Buffer.from(
-      buffer.subarray(offset + 4, offset + 4 + len).map((b, i) => b ^ mask[i % 4]),
-    );
-    buffer = buffer.subarray(offset + 4 + len);
-    if (opcode === 1) socket.write(encodeFrame(1, payload));
-    if (opcode === 8) socket.end(encodeFrame(8, Buffer.alloc(0)));
+  for (let frame = readFrame(buffer); frame; frame = readFrame(buffer)) {
+    buffer = frame.rest;
+    if (frame.opcode === 1) socket.write(encodeFrame(1, frame.payload));
+    if (frame.opcode === 8) socket.end(encodeFrame(8, Buffer.alloc(0)));
   }
   return buffer;
+}
+
+interface ClientFrame {
+  opcode: number;
+  payload: Buffer;
+  rest: Buffer;
+}
+
+/** Liest einen maskierten Client-Frame (Payload < 64 KiB), `null` solange er unvollständig ist */
+function readFrame(buffer: Buffer): ClientFrame | null {
+  if (buffer.length < 6) return null;
+  const opcode = buffer[0] & 0x0f;
+  let len = buffer[1] & 0x7f;
+  let offset = 2;
+  if (len === 126) {
+    len = buffer.readUInt16BE(2);
+    offset = 4;
+  }
+  if (buffer.length < offset + 4 + len) return null;
+  const mask = buffer.subarray(offset, offset + 4);
+  const payload = Buffer.from(
+    buffer.subarray(offset + 4, offset + 4 + len).map((b, i) => b ^ mask[i % 4]),
+  );
+  return { opcode, payload, rest: buffer.subarray(offset + 4 + len) };
 }

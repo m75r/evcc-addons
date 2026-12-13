@@ -1,5 +1,5 @@
 // Weiterleitung von WebSocket-Upgrades (z. B. /ws) per Socket-Piping
-import type { IncomingMessage } from "node:http";
+import type { ClientRequest, IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { Logger } from "../logger.js";
 import { errorMessage } from "../util.js";
@@ -40,11 +40,28 @@ export function forwardUpgrade(
   clientSocket.on("error", (err) =>
     opts.logger.debug("websocket client error", { error: errorMessage(err) }),
   );
-  const upstream = requestModule(target).request(target, {
+  const upstream = openUpstream(req, target);
+  wireUpstream(upstream, { req, clientSocket, head }, opts);
+  upstream.end();
+}
+
+function openUpstream(req: IncomingMessage, target: URL): ClientRequest {
+  return requestModule(target).request(target, {
     method: req.method,
     path: targetPath(target, req.url),
     headers: targetHeaders(req.headers, target),
   });
+}
+
+interface ClientUpgrade {
+  req: IncomingMessage;
+  clientSocket: Duplex;
+  head: Buffer;
+}
+
+/** Upgrade, Ablehnung oder Fehler von evcc an den Client weitergeben */
+function wireUpstream(upstream: ClientRequest, client: ClientUpgrade, opts: UpgradeOptions): void {
+  const { req, clientSocket, head } = client;
   upstream.on("upgrade", (upRes, upSocket, upHead) => {
     opts.tracker.track(upSocket);
     connectSockets({ upRes, upSocket, upHead, clientSocket, head, logger: opts.logger });
@@ -54,7 +71,6 @@ export function forwardUpgrade(
     opts.logger.error("evcc unreachable", { path: req.url, error: errorMessage(err) });
     endWithStatus(clientSocket, "HTTP/1.1 502 Bad Gateway\r\nconnection: close\r\n\r\n");
   });
-  upstream.end();
 }
 
 interface SocketPair {

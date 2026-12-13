@@ -1,9 +1,9 @@
 // Releases auf GitHub über die gh-CLI: Entwurf anlegen, Assets hochladen, erst dann veröffentlichen
+import { VERSION_PATTERN, compareVersions } from "@evcc-addons/sdk/internal";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { capture, info, run } from "./shell.mjs";
-import { VERSION_PATTERN, compareVersions } from "./lib.mjs";
 
 /** Alle Releases mit Tag und Entwurfs-Status */
 function listReleases(slug) {

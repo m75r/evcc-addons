@@ -1,22 +1,26 @@
 // Update der Plattform: neuestes Release (im Speicher zwischengespeichert) gegenüber der laufenden Version,
 // Erkennung des Root-Updaters, Anforderung einer Installation und Status des Updaters
+import {
+  HttpError,
+  VERSION_PATTERN,
+  compareVersions,
+  type UpdateStatus,
+} from "@evcc-addons/sdk/internal";
 import { randomBytes } from "node:crypto";
 import { access, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AddonError } from "../addons/errors.js";
-import { VERSION_PATTERN } from "../addons/manifest.js";
-import { compareVersions } from "../addons/version.js";
+import { writeAtomic } from "../fs.js";
 import type { Logger } from "../logger.js";
 import { errorMessage } from "../util.js";
 import { fetchLatestRelease, type LatestRelease } from "./release.js";
 import {
+  UPDATE_REQUEST_DIR,
   UPDATE_REQUEST_FILE,
   UPDATE_STATUS_DIR,
   UPDATE_STATUS_FILE,
   parseUpdateStatus,
-  writeAtomic,
-  type UpdateStatus,
 } from "./update-status.js";
 
 export interface PlatformPaths {
@@ -25,10 +29,8 @@ export interface PlatformPaths {
   /** Path-Unit, die die Anforderung überwacht */
   unitFile: string;
   statusFile: string;
-  /** Anforderung unter dem konfigurierten dataDir */
+  /** Anforderung im Verzeichnis, das root gehört und das die Path-Unit überwacht */
   requestFile: string;
-  /** Datei, die die Path-Unit überwacht (Standard-dataDir des Pakets) */
-  watchedRequestFile: string;
 }
 
 export interface PlatformServiceOptions {
@@ -61,7 +63,6 @@ export interface PlatformInfo {
 type CheckResult = Omit<PlatformInfo, "current">;
 
 export const INSTALL_DIR = "/opt/evcc-addons";
-export const PACKAGE_DATA_DIR = "/var/lib/evcc-addons";
 const TTL_MS = 3_600_000;
 const ERROR_TTL_MS = 300_000;
 /** Eine jüngere request.json hat der Updater noch nicht abgeholt */
@@ -71,15 +72,13 @@ const RUN_TIMEOUT_MS = 900_000;
 
 /** `moduleDir`: Verzeichnis des laufenden Bundles (server.mjs), austauschbar für Tests */
 export function defaultPlatformPaths(
-  dataDir: string,
   moduleDir = dirname(fileURLToPath(import.meta.url)),
 ): PlatformPaths {
   return {
     updaterScript: moduleDir === INSTALL_DIR ? join(INSTALL_DIR, "updater.mjs") : null,
     unitFile: "/usr/lib/systemd/system/evcc-addons-update.path",
     statusFile: join(UPDATE_STATUS_DIR, UPDATE_STATUS_FILE),
-    requestFile: join(dataDir, UPDATE_REQUEST_FILE),
-    watchedRequestFile: join(PACKAGE_DATA_DIR, UPDATE_REQUEST_FILE),
+    requestFile: join(UPDATE_REQUEST_DIR, UPDATE_REQUEST_FILE),
   };
 }
 
@@ -118,11 +117,13 @@ export class PlatformService {
     return { current: this.opts.currentVersion, ...result };
   }
 
-  /** Paket mit Updater unter /opt/evcc-addons und Standard-dataDir (nur dort wirkt die Path-Unit) */
+  /** Paket mit Updater unter /opt/evcc-addons, Path-Unit und Anforderungsverzeichnis (postinstall.sh) */
   async canInstall(): Promise<boolean> {
     const paths = this.opts.paths;
-    if (!paths?.updaterScript || paths.requestFile !== paths.watchedRequestFile) return false;
-    return (await exists(paths.updaterScript)) && (await exists(paths.unitFile));
+    if (!paths?.updaterScript) return false;
+    const required = [paths.updaterScript, paths.unitFile, dirname(paths.requestFile)];
+    for (const path of required) if (!(await exists(path))) return false;
+    return true;
   }
 
   /** Status des Updaters; fehlende oder unlesbare Datei ergibt null */
@@ -221,6 +222,6 @@ export class PlatformService {
 }
 
 function toCheckError(err: unknown): CheckError {
-  if (err instanceof AddonError) return { code: err.code, message: err.message };
+  if (err instanceof HttpError) return { code: err.code, message: err.message };
   return { code: "release-unavailable", message: errorMessage(err) };
 }

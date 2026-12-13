@@ -11,14 +11,18 @@ export interface PlatformVersionProps {
 }
 
 export function PlatformVersion(props: PlatformVersionProps) {
-  const { locale, version } = props;
   if (!props.canManage) {
     return (
       <span class="text-muted ms-2 evcc-addons-version" data-testid="addons-version">
-        v{version}
+        v{props.version}
       </span>
     );
   }
+  return <VersionButton {...props} />;
+}
+
+/** Für Admins: Version als Button zum Popup, dahinter ggf. das Badge */
+function VersionButton({ locale, version, updateAvailable, onOpen }: PlatformVersionProps) {
   return (
     <>
       <button
@@ -27,11 +31,11 @@ export function PlatformVersion(props: PlatformVersionProps) {
         data-testid="addons-version"
         aria-label={t("platform.versionLabel", locale)}
         title={t("platform.versionLabel", locale)}
-        onClick={props.onOpen}
+        onClick={onOpen}
       >
         v{version}
       </button>
-      {props.updateAvailable && <UpdateBadge locale={locale} onOpen={props.onOpen} />}
+      {updateAvailable && <UpdateBadge locale={locale} onOpen={onOpen} />}
     </>
   );
 }

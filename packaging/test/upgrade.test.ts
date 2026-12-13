@@ -1,5 +1,7 @@
 // Upgrade 1.2.1 → aktuelle Version im Debian-Container: Übernahme von switches.json nach
-// addon-data/switches-tapo/ und ein installiertes consumers 1.1.0 (apiVersion 1) läuft weiter.
+// addon-data/switches-tapo/, ein installiertes consumers 1.1.0 (apiVersion 1) läuft weiter, und das
+// Anforderungsverzeichnis des Updaters wandert von /var/lib/evcc-addons/update (bis 2.2.x) nach
+// /var/lib/evcc-addons-update/request (root-eigen).
 // Das Paket 1.2.1 kommt aus legacy.ts (einmalig gebaut, dann in dist/legacy/).
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
@@ -55,6 +57,8 @@ $AS "node /opt/evcc-addons/server.mjs install --config /etc/evcc-addons/config.j
 printf '%s' '${LEGACY_SWITCHES}' > /var/lib/evcc-addons/switches.json
 chown evcc-addons: /var/lib/evcc-addons/switches.json
 chmod 600 /var/lib/evcc-addons/switches.json
+# Anforderungsort bis 2.2.x (1.2.1 legt ihn nicht an), mit liegengebliebener Anforderung
+$AS "mkdir -p /var/lib/evcc-addons/update && echo '{}' > /var/lib/evcc-addons/update/request.json"
 dpkg -i --force-depends /pkg/evcc-addons_${VERSION}_all.deb > /dev/null
 $AS "exec node /opt/evcc-addons/server.mjs --config /etc/evcc-addons/config.json" > /tmp/proxy.log 2>&1 &
 PROXY=$!
@@ -72,16 +76,29 @@ kill $PROXY
 echo "log=$(cat /tmp/proxy.log | tr '\\n' ' ')"
 echo "mode=$(stat -c %a /var/lib/evcc-addons/addon-data/switches-tapo/switches.json)"
 if [ -e /var/lib/evcc-addons/switches.json ]; then echo "old=yes"; else echo "old=no"; fi
+echo "statusdir=$(stat -c '%U:%G %a' /var/lib/evcc-addons-update)"
+echo "requestdir=$(stat -c '%U:%G %a' /var/lib/evcc-addons-update/request)"
+if [ -e /var/lib/evcc-addons/update ]; then echo "olddir=yes"; else echo "olddir=no"; fi
 `;
 
 describe(`Upgrade ${LEGACY_VERSION} → ${VERSION}`, () => {
-  beforeAll(buildLegacyDeb, BUILD_TIMEOUT_MS);
+  let output: string;
+
+  beforeAll(() => {
+    buildLegacyDeb();
+    output = inContainer(UPGRADE);
+  }, BUILD_TIMEOUT_MS);
 
   it("übernimmt switches.json und lässt consumers 1.1.0 laufen", () => {
-    const output = inContainer(UPGRADE);
     expect(output).toContain('addons=[{"id":"consumers","version":"1.1.0","error":null}]');
     expect(output).toMatch(/log=.*msg="legacy switches migrated"/);
     expect(output).toContain("mode=600");
     expect(output).toContain("old=no");
+  });
+
+  it("legt das Anforderungsverzeichnis root-eigen an und entfernt das alte", () => {
+    expect(output).toContain("statusdir=root:root 755");
+    expect(output).toContain("requestdir=root:evcc-addons 1730");
+    expect(output).toContain("olddir=no");
   });
 });

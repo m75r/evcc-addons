@@ -1,19 +1,14 @@
+import type { AddonDto, PlatformDto, SessionDto } from "@evcc-addons/sdk/internal";
 import { render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ManagerDialogContext, ManagerDialogDef, SettingValues } from "@evcc-addons/sdk";
-import {
-  ApiError,
-  type AddonInfo,
-  type ManagerClient,
-  type PlatformInfo,
-  type Session,
-} from "../src/addons-client.js";
+import { ApiError, type ManagerClient } from "../src/addons-client.js";
 import { UP_TO_DATE, platformInfo } from "./platform-fixtures.js";
 import { ManagerDialogRegistry } from "../src/manager/dialogs.js";
 import { ManagerPage } from "../src/manager/ManagerPage.js";
 
-const ADDON: AddonInfo = {
+const ADDON: AddonDto = {
   id: "hello",
   name: { de: "Hallo Welt", en: "Hello World" },
   version: "0.1.0",
@@ -28,7 +23,7 @@ const ADDON: AddonInfo = {
   settingValues: {},
 };
 
-const WITH_SETTINGS: AddonInfo = {
+const WITH_SETTINGS: AddonDto = {
   ...ADDON,
   settings: [
     { key: "showPv", type: "boolean", label: { de: "PV anzeigen", en: "Show PV" }, default: true },
@@ -55,7 +50,7 @@ beforeEach(() => {
 
 afterEach(() => render(null, root));
 
-function fakeClient(session: Session, overrides: Partial<ManagerClient> = {}): ManagerClient {
+function fakeClient(session: SessionDto, overrides: Partial<ManagerClient> = {}): ManagerClient {
   return {
     listAddons: vi.fn(() => Promise.resolve([ADDON])),
     getSession: vi.fn(() => Promise.resolve(session)),
@@ -305,10 +300,10 @@ describe("ManagerPage", () => {
   });
 });
 
-const ADMIN: Session = { canManage: true, reason: null };
+const ADMIN: SessionDto = { canManage: true, reason: null };
 
 describe("ManagerPage: Version und Update der Plattform", () => {
-  const GUEST: Session = { canManage: false, reason: "login-required" };
+  const GUEST: SessionDto = { canManage: false, reason: "login-required" };
 
   /** Die Prüfung startet erst nach der Sitzung, daher länger warten als mount() */
   async function mountPage(client: ManagerClient) {
@@ -363,9 +358,9 @@ describe("ManagerPage: Version und Update der Plattform", () => {
   });
 
   it("zeigt „Wird geprüft …“ und sperrt „Jetzt prüfen“, solange die Prüfung läuft", async () => {
-    let resolve!: (info: PlatformInfo) => void;
+    let resolve!: (info: PlatformDto) => void;
     const getPlatform = vi.fn((refresh?: boolean) =>
-      refresh ? new Promise<PlatformInfo>((r) => (resolve = r)) : Promise.resolve(UP_TO_DATE),
+      refresh ? new Promise<PlatformDto>((r) => (resolve = r)) : Promise.resolve(UP_TO_DATE),
     );
     await mountPage(fakeClient(ADMIN, { getPlatform }));
     await click("addons-version");
@@ -413,7 +408,7 @@ describe("ManagerPage: Version und Update der Plattform", () => {
   });
 });
 
-function settingsClient(session: Session = ADMIN, overrides: Partial<ManagerClient> = {}) {
+function settingsClient(session: SessionDto = ADMIN, overrides: Partial<ManagerClient> = {}) {
   return fakeClient(session, {
     listAddons: vi.fn(() => Promise.resolve([WITH_SETTINGS])),
     ...overrides,
@@ -572,7 +567,7 @@ describe("ManagerPage: Dialoge der Addons", () => {
     return dialogs;
   }
 
-  async function open(dialogs: ManagerDialogRegistry, session: Session) {
+  async function open(dialogs: ManagerDialogRegistry, session: SessionDto) {
     await mount(fakeClient(session), null, () => true, dialogs);
     await act(() => q("addon-dialog-0")?.click());
   }

@@ -1,10 +1,10 @@
 // Endpunkte des Katalogs (nur für angemeldete evcc-Admins)
+import { HttpError } from "@evcc-addons/sdk/internal";
+import { sendJson } from "@evcc-addons/sdk/internal/node";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { AddonError } from "../addons/errors.js";
 import { requireAdmin } from "../api/auth.js";
 import type { ApiContext, Route } from "../api/context.js";
 import { respondInstalled } from "../api/write-handlers.js";
-import { sendJson } from "../http/json.js";
 import { installFromCatalog } from "./install.js";
 import { toCatalogDto } from "./status.js";
 
@@ -30,7 +30,7 @@ async function install(
     const result = await installFromCatalog(ctx, id);
     await respondInstalled(res, ctx, result, { source: "catalog" });
   } catch (err) {
-    if (err instanceof AddonError) {
+    if (err instanceof HttpError) {
       const fields = { code: err.code, ...err.details, id, source: "catalog" };
       ctx.logger.warn("addon install rejected", fields);
     }

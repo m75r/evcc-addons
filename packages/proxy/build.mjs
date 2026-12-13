@@ -20,17 +20,22 @@ async function bundle(entry, outfile, title, thirdParty) {
     conditions: ["source"],
     sourcemap: false,
     legalComments: "eof",
-    banner: {
-      js: [
-        legalBanner(title, thirdParty),
-        // CommonJS-Abhängigkeiten (yaml) rufen require("process") auf; im ESM-Bundle fehlt require
-        'import { createRequire as __createRequire } from "node:module";',
-        "const require = __createRequire(import.meta.url);",
-      ].join("\n"),
-    },
+    banner: bannerFor(title, thirdParty),
     define: { __VERSION__: JSON.stringify(pkg.version) },
     logLevel: "warning",
   });
+}
+
+/** Lizenzkopf und `require` für das ESM-Bundle */
+function bannerFor(title, thirdParty) {
+  return {
+    js: [
+      legalBanner(title, thirdParty),
+      // CommonJS-Abhängigkeiten (yaml) rufen require("process") auf; im ESM-Bundle fehlt require
+      'import { createRequire as __createRequire } from "node:module";',
+      "const require = __createRequire(import.meta.url);",
+    ].join("\n"),
+  };
 }
 
 try {

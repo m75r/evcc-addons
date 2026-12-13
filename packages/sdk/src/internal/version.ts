@@ -1,6 +1,9 @@
-// Versionsvergleich nach semver 2.0.0 (ohne Build-Metadaten), Eingaben erfüllen VERSION_PATTERN
+// Versionsmuster und Versionsvergleich nach semver 2.0.0 (ohne Build-Metadaten)
 
-/** <0: a älter, 0: gleich, >0: a neuer */
+/** x.y.z mit optionaler Vorabversion, z. B. `2.2.0-rc.1` */
+export const VERSION_PATTERN = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+
+/** <0: a älter, 0: gleich, >0: a neuer; Eingaben erfüllen VERSION_PATTERN */
 export function compareVersions(a: string, b: string): number {
   const [coreA, preA] = splitVersion(a);
   const [coreB, preB] = splitVersion(b);

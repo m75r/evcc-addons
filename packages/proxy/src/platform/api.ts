@@ -1,13 +1,16 @@
 // Endpunkte der Plattform-Aktualisierung (nur für angemeldete evcc-Admins)
+import {
+  HttpError,
+  isRecord,
+  type PlatformDto,
+  type UpdateStatus,
+} from "@evcc-addons/sdk/internal";
+import { readJson, sendJson } from "@evcc-addons/sdk/internal/node";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { AddonError } from "../addons/errors.js";
 import { requireAdmin } from "../api/auth.js";
 import type { ApiContext, Route } from "../api/context.js";
-import { readJsonBody } from "../http/body.js";
-import { sendJson } from "../http/json.js";
-import { isRecord } from "../util.js";
 import { isUpdateAvailable, type PlatformInfo } from "./service.js";
-import type { UpdateStatus } from "./update-status.js";
 
 const BODY_LIMIT = 4096;
 
@@ -16,17 +19,10 @@ export function toPlatformDto(
   info: PlatformInfo,
   canInstall: boolean,
   update: UpdateStatus | null = null,
-) {
-  const { release } = info;
-  const latest = release && {
-    version: release.version,
-    publishedAt: release.publishedAt,
-    notesUrl: release.notesUrl,
-    downloadUrl: release.deb?.url ?? null,
-  };
+): PlatformDto {
   return {
     current: info.current,
-    latest,
+    latest: info.release && latestDto(info.release),
     updateAvailable: isUpdateAvailable(info),
     canInstall,
     checkError: info.checkError,
@@ -34,7 +30,14 @@ export function toPlatformDto(
   };
 }
 
-export type PlatformDto = ReturnType<typeof toPlatformDto>;
+function latestDto(release: NonNullable<PlatformInfo["release"]>): PlatformDto["latest"] {
+  return {
+    version: release.version,
+    publishedAt: release.publishedAt,
+    notesUrl: release.notesUrl,
+    downloadUrl: release.deb?.url ?? null,
+  };
+}
 
 /** `?refresh=1` umgeht den Cache */
 function isRefresh(req: IncomingMessage): boolean {
@@ -58,14 +61,14 @@ async function startUpdate(
   ctx: ApiContext,
 ): Promise<void> {
   await requireAdmin(req, ctx.config.evccUrl);
-  const body = await readJsonBody(req, BODY_LIMIT);
+  const body = await readJson(req, BODY_LIMIT);
   if (!isRecord(body) || typeof body.version !== "string") {
     throw new AddonError("body-invalid", "Erwartet { version: string }");
   }
   try {
     sendJson(res, 202, { id: await ctx.platform.requestUpdate(body.version) });
   } catch (err) {
-    if (err instanceof AddonError) {
+    if (err instanceof HttpError) {
       ctx.logger.warn("platform update rejected", { code: err.code, version: body.version });
     }
     throw err;

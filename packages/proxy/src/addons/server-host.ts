@@ -1,12 +1,13 @@
 // Lebenszyklus der Server-Teile (server.mjs) installierter Addons: laden, stoppen, abgleichen, routen
 import type { SettingValues } from "@evcc-addons/sdk";
+import { HttpError, addonFailureMessage, isRecord, requireRoute } from "@evcc-addons/sdk/internal";
 import type { ServerActivateFn, ServerAddonHandle } from "@evcc-addons/sdk/server";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { redactPath } from "../http/redact.js";
 import type { Logger } from "../logger.js";
-import { errorMessage, isRecord, safeDecode } from "../util.js";
+import { errorMessage } from "../util.js";
 import { ensureAddonDataDir } from "./addon-data.js";
 import { AddonError } from "./errors.js";
 import { createServerApi, type ServerApiInstance, type ServerRoute } from "./server-api.js";
@@ -90,7 +91,7 @@ export class ServerAddonHost {
     if (!instance) {
       throw new AddonError("not-found", `Addon ${id} hat keinen laufenden Server-Teil`, { id });
     }
-    const { route, params } = matchRoute(instance.routes, req.method ?? "GET", subPath);
+    const { route, params } = requireRoute(instance.routes, req.method ?? "GET", subPath);
     await this.invoke(id, route, params, req, res);
   }
 
@@ -104,11 +105,11 @@ export class ServerAddonHost {
     try {
       await route.handler(req, res, params);
     } catch (err) {
-      if (err instanceof ServerAddonError || err instanceof AddonError) throw err;
+      if (err instanceof HttpError) throw err;
       const error = errorMessage(err);
       const path = redactPath(req.url);
       this.opts.logger.error("server addon request failed", { addon: id, path, error });
-      throw new ServerAddonError(500, "internal", `Interner Fehler im Addon ${id}: ${error}`);
+      throw new ServerAddonError(500, "internal", addonFailureMessage(id));
     }
   }
 
@@ -138,7 +139,7 @@ export class ServerAddonHost {
     try {
       return await this.opts.store.get(id);
     } catch (err) {
-      if (err instanceof AddonError && err.code === "not-found") return null;
+      if (err instanceof HttpError && err.code === "not-found") return null;
       throw err;
     }
   }
@@ -234,18 +235,4 @@ function toHandle(value: unknown): ServerAddonHandle | null {
 
 function isHandle(value: unknown): value is ServerAddonHandle {
   return isRecord(value) && typeof value.stop === "function";
-}
-
-/** Route zum Sub-Pfad; passt nur der Pfad, nicht die Methode → 405 */
-function matchRoute(routes: ServerRoute[], method: string, subPath: string) {
-  let pathMatched = false;
-  for (const route of routes) {
-    const result = route.pattern.exec(subPath);
-    if (!result) continue;
-    pathMatched = true;
-    if (route.method !== method) continue;
-    return { route, params: result.slice(1).map((param) => safeDecode(param ?? "")) };
-  }
-  if (pathMatched) throw new ServerAddonError(405, "method-not-allowed", `${method} nicht erlaubt`);
-  throw new AddonError("not-found", `Unbekannter Pfad ${subPath}`);
 }

@@ -1,14 +1,15 @@
 // Modal „Einstellungen <Name>“ eines Addons
 import type { SettingValue, SettingValues } from "@evcc-addons/sdk";
+import type { AddonDto, SessionReason } from "@evcc-addons/sdk/internal";
 import { useState } from "preact/hooks";
-import { ApiError, type AddonInfo, type SessionReason } from "../addons-client.js";
+import { ApiError } from "../addons-client.js";
 import { localize, t, type MessageKey } from "../i18n.js";
 import { errorText, isUnauthorized } from "./errors.js";
 import { Modal } from "./Modal.js";
 import { SettingField } from "./SettingField.js";
 
 export interface SettingsModalProps {
-  addon: AddonInfo;
+  addon: AddonDto;
   values: SettingValues;
   locale: string;
   canManage: boolean;
@@ -45,32 +46,46 @@ function saveErrorText(err: unknown, locale: string): string {
   return t("manager.settings.error", locale, { message: errorText(err, locale) });
 }
 
-export function SettingsModal(props: SettingsModalProps) {
-  const { addon, locale } = props;
+/** Entwurf der Werte, Speichern und Schließen (nicht während des Speicherns) */
+function useSettingsForm(props: SettingsModalProps) {
   const [draft, setDraft] = useState<SettingValues>(() => ({ ...props.values }));
   const { busy, error, submit } = useSaveSettings(props);
-  const close = () => !busy && props.onClose();
+  return {
+    draft,
+    busy,
+    error,
+    onChange: (key: string, value: SettingValue) => setDraft((prev) => ({ ...prev, [key]: value })),
+    save: () => void submit(draft),
+    close: () => void (!busy && props.onClose()),
+  };
+}
+
+function settingsModalAttrs(addon: AddonDto, locale: string) {
+  return {
+    title: t("manager.settings.title", locale, { name: localize(addon.name, locale) }),
+    titleId: `addon-settings-title-${addon.id}`,
+    testId: "addon-settings-modal",
+    closeTestId: "addon-settings-close",
+    closeLabel: t("manager.settings.close", locale),
+  };
+}
+
+export function SettingsModal(props: SettingsModalProps) {
+  const form = useSettingsForm(props);
   return (
-    <Modal
-      title={t("manager.settings.title", locale, { name: localize(addon.name, locale) })}
-      titleId={`addon-settings-title-${addon.id}`}
-      testId="addon-settings-modal"
-      closeTestId="addon-settings-close"
-      closeLabel={t("manager.settings.close", locale)}
-      onClose={close}
-    >
+    <Modal {...settingsModalAttrs(props.addon, props.locale)} onClose={form.close}>
       <SettingsFields
         {...props}
-        draft={draft}
-        disabled={!props.canManage || busy}
-        onChange={(key, value) => setDraft((prev) => ({ ...prev, [key]: value }))}
+        draft={form.draft}
+        disabled={!props.canManage || form.busy}
+        onChange={form.onChange}
       />
       <SettingsFooter
         {...props}
-        busy={busy}
-        error={error}
-        onSave={() => void submit(draft)}
-        onCancel={close}
+        busy={form.busy}
+        error={form.error}
+        onSave={form.save}
+        onCancel={form.close}
       />
     </Modal>
   );
@@ -107,12 +122,13 @@ interface FooterProps extends SettingsModalProps {
   onCancel: () => void;
 }
 
-function SettingsFooter({ locale, canManage, reason, busy, error, onSave, onCancel }: FooterProps) {
+function SettingsFooter(props: FooterProps) {
+  const { locale, canManage, error } = props;
   return (
     <>
       {!canManage && (
         <p class="text-muted small" data-testid="addon-settings-readonly">
-          {readonlyText(reason, locale)}
+          {readonlyText(props.reason, locale)}
         </p>
       )}
       {error && (
@@ -120,29 +136,45 @@ function SettingsFooter({ locale, canManage, reason, busy, error, onSave, onCanc
           ⚠ {error}
         </div>
       )}
-      <div class="d-flex justify-content-end gap-2">
-        <button
-          type="button"
-          class="btn btn-link text-muted"
-          data-testid="addon-settings-cancel"
-          disabled={busy}
-          onClick={onCancel}
-        >
-          {t(canManage ? "manager.settings.cancel" : "manager.settings.close", locale)}
-        </button>
-        {canManage && (
-          <button
-            type="button"
-            class="btn btn-primary"
-            data-testid="addon-settings-save"
-            disabled={busy}
-            onClick={onSave}
-          >
-            {t(busy ? "manager.settings.saving" : "manager.settings.save", locale)}
-          </button>
-        )}
-      </div>
+      <FooterButtons {...props} />
     </>
+  );
+}
+
+function FooterButtons({ locale, canManage, busy, onSave, onCancel }: FooterProps) {
+  return (
+    <div class="d-flex justify-content-end gap-2">
+      <button
+        type="button"
+        class="btn btn-link text-muted"
+        data-testid="addon-settings-cancel"
+        disabled={busy}
+        onClick={onCancel}
+      >
+        {t(canManage ? "manager.settings.cancel" : "manager.settings.close", locale)}
+      </button>
+      {canManage && <SaveButton locale={locale} busy={busy} onClick={onSave} />}
+    </div>
+  );
+}
+
+interface SaveButtonProps {
+  locale: string;
+  busy: boolean;
+  onClick: () => void;
+}
+
+function SaveButton({ locale, busy, onClick }: SaveButtonProps) {
+  return (
+    <button
+      type="button"
+      class="btn btn-primary"
+      data-testid="addon-settings-save"
+      disabled={busy}
+      onClick={onClick}
+    >
+      {t(busy ? "manager.settings.saving" : "manager.settings.save", locale)}
+    </button>
   );
 }
 

@@ -1,13 +1,9 @@
+import type { PlatformDto, UpdateStatus } from "@evcc-addons/sdk/internal";
 import { render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  ApiError,
-  type ManagerClient,
-  type PlatformInfo,
-  type UpdateStatus,
-} from "../src/addons-client.js";
-import { PlatformModal, debFileName } from "../src/manager/PlatformModal.js";
+import { ApiError, type ManagerClient } from "../src/addons-client.js";
+import { PlatformModal } from "../src/manager/PlatformModal.js";
 import type { Loadable } from "../src/manager/useLoadable.js";
 import { UP_TO_DATE, platformInfo } from "./platform-fixtures.js";
 
@@ -43,10 +39,10 @@ function platformClient(overrides: Partial<ManagerClient> = {}): ManagerClient {
   };
 }
 
-const ready = (value: PlatformInfo): Loadable<PlatformInfo | null> => ({ kind: "ready", value });
+const ready = (value: PlatformDto): Loadable<PlatformDto | null> => ({ kind: "ready", value });
 
 async function mount(
-  platform: Loadable<PlatformInfo | null>,
+  platform: Loadable<PlatformDto | null>,
   checking = false,
   locale = "de",
   client = platformClient(),
@@ -149,13 +145,6 @@ describe("PlatformModal", () => {
   });
 });
 
-describe("debFileName", () => {
-  it("schreibt Vorabversionen in Debian-Schreibweise wie nfpm", () => {
-    expect(debFileName("2.2.0")).toBe("evcc-addons_2.2.0_all.deb");
-    expect(debFileName("2.2.0-rc.1")).toBe("evcc-addons_2.2.0~rc.1_all.deb");
-  });
-});
-
 /** Wartet Mikrotasks ab (ohne Timer, damit Fake-Timer funktionieren) */
 async function flush(): Promise<void> {
   await act(async () => {
@@ -171,7 +160,7 @@ async function advance(ms: number): Promise<void> {
 describe("PlatformModal: Installation", () => {
   const INSTALLABLE = platformInfo({ canInstall: true });
 
-  function status(state: UpdateStatus["state"], id = "own", message?: string): PlatformInfo {
+  function status(state: UpdateStatus["state"], id = "own", message?: string): PlatformDto {
     const update = { id, state, version: "2.2.0", at: "2026-11-10T10:00:00Z", message };
     return { ...INSTALLABLE, update };
   }

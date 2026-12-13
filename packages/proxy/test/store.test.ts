@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { AddonError } from "../src/addons/errors.js";
@@ -117,6 +117,25 @@ describe("AddonStore", () => {
   it("installiert mit passendem expect normal", async () => {
     const result = await store.install(addonZip(), { expect: { id: "hello", version: "0.1.0" } });
     expect(result).toMatchObject({ previousVersion: null, addon: { manifest: { id: "hello" } } });
+  });
+
+  it("ersetzt einen Symlink state.json, ohne dessen Ziel zu ändern", async () => {
+    const target = join(dataDir, "ziel.json");
+    const original = '{ "addons": {} }\n';
+    await writeFile(target, original);
+    await symlink(target, join(dataDir, "state.json"));
+    await store.install(addonZip());
+    expect(await readFile(target, "utf8")).toBe(original);
+    expect((await lstat(join(dataDir, "state.json"))).isSymbolicLink()).toBe(false);
+    expect(await storedEntry()).toMatchObject({ enabled: true });
+  });
+
+  it("hinterlässt nach einer Änderung keine Temp-Datei", async () => {
+    await store.install(addonZip());
+    await store.setEnabled("hello", false);
+    const entries = await readdir(dataDir);
+    expect(entries.filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    expect(entries).toContain("state.json");
   });
 
   it("meldet unbekannte ids als not-found", async () => {
