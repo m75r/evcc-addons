@@ -334,17 +334,17 @@ Ein Update der Plattform heißt: URL tauschen. Assets eines Releases werden nie 
 
 Inhalt des SDK:
 
-| Export                                | Inhalt                                                                                                                     |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `@evcc-addons/sdk`                    | Typen der Browser-API (`ActivateFn`, `AddonApi`, …), `ADDON_API_VERSION`, `SUPPORTED_API_VERSIONS`                         |
-| `@evcc-addons/sdk/server`             | Typen des Server-Teils (`ServerActivateFn`, `ServerApi`, …)                                                                |
-| `@evcc-addons/sdk/vitest`             | `cssAsText()`: CSS-Importe als Text wie beim Bauen                                                                         |
-| `@evcc-addons/sdk/testing/harness`    | `createTestServerApi({ admin, settings, dataDir, evccUrl })` für Unit-Tests von Server-Teilen, `createTestLogger()`        |
-| `@evcc-addons/sdk/testing/fake-evcc`  | `startFakeEvcc()`: minimaler evcc mit Login, Ladepunkten, Verbrauchern und WebSocket                                       |
-| `@evcc-addons/sdk/testing/server`     | `startTestProxy`, `installAddons`, `resetAddons` (CLI `install`, Daten unter `e2e/.data`)                                  |
-| `@evcc-addons/sdk/testing/playwright` | `e2eWebServers(…)`, `login`, `openEvcc`, `openMoreMenu`, `uploadZip`, `installViaUi`, `setAdminPassword`, `ADMIN_PASSWORD` |
-| `testing/compose.yml`                 | evcc in Docker (`EVCC_CONFIG`, `EVCC_IMAGE`), von `e2eWebServers` genutzt                                                  |
-| `evcc-addon` (bin)                    | CLI zum Bauen, siehe [Bauen und Packen](#bauen-und-packen)                                                                 |
+| Export                                | Inhalt                                                                                                                                                                                    |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@evcc-addons/sdk`                    | Typen der Browser-API (`ActivateFn`, `AddonApi`, …), `ADDON_API_VERSION`, `SUPPORTED_API_VERSIONS`                                                                                        |
+| `@evcc-addons/sdk/server`             | Typen des Server-Teils (`ServerActivateFn`, `ServerApi`, …)                                                                                                                               |
+| `@evcc-addons/sdk/vitest`             | `cssAsText()`: CSS-Importe als Text wie beim Bauen                                                                                                                                        |
+| `@evcc-addons/sdk/testing/harness`    | `createTestServerApi({ admin, settings, dataDir, evccUrl })` für Unit-Tests von Server-Teilen, `createTestLogger()`                                                                       |
+| `@evcc-addons/sdk/testing/fake-evcc`  | `startFakeEvcc()`: minimaler evcc mit Login, Ladepunkten, Verbrauchern und WebSocket; prüft bei schreibenden Anfragen `Origin`/`Sec-Fetch-Site` wie evcc ab 0.320.0 (fremde Origin → 403) |
+| `@evcc-addons/sdk/testing/server`     | `startTestProxy`, `installAddons`, `resetAddons` (CLI `install`, Daten unter `e2e/.data`)                                                                                                 |
+| `@evcc-addons/sdk/testing/playwright` | `e2eWebServers(…)`, `login`, `openEvcc`, `openMoreMenu`, `uploadZip`, `installViaUi`, `setAdminPassword`, `ADMIN_PASSWORD`                                                                |
+| `testing/compose.yml`                 | evcc in Docker (`EVCC_CONFIG`, `EVCC_IMAGE`), von `e2eWebServers` genutzt                                                                                                                 |
+| `evcc-addon` (bin)                    | CLI zum Bauen, siehe [Bauen und Packen](#bauen-und-packen)                                                                                                                                |
 
 `vitest.config.ts`:
 

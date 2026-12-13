@@ -1,4 +1,5 @@
-// Minimaler Fake-evcc für Integrationstests (HTTP, gzip, WebSocket, Ladepunkte und Verbraucher)
+// Minimaler Fake-evcc für Integrationstests (HTTP, gzip, WebSocket, Ladepunkte und Verbraucher,
+// Origin-Prüfung wie evcc ab 0.320.0)
 import { createHash } from "node:crypto";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -57,7 +58,11 @@ export async function startFakeEvcc(opts: FakeEvccOptions = {}, port = 0): Promi
     modeStatus: 200,
     modeDelayMs: 0,
   };
-  const server = http.createServer((req, res) => void handle(req, res, opts, auth, loadpoints));
+  const server = http.createServer((req, res) => {
+    if (!crossOriginAllowed(req))
+      return void res.writeHead(403).end("cross-origin request detected");
+    void handle(req, res, opts, auth, loadpoints);
+  });
   server.on("upgrade", (req: IncomingMessage, socket: Duplex) =>
     upgrade(req, socket, opts, sockets),
   );
@@ -207,7 +212,21 @@ function upgrade(
   });
 }
 
-/** Wie evcc (coder/websocket): eine Origin muss zum Host der Anfrage passen */
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/** Wie evcc ab 0.320.0 (Go http.CrossOriginProtection) für schreibende Methoden */
+function crossOriginAllowed(req: IncomingMessage): boolean {
+  if (SAFE_METHODS.has(req.method ?? "GET")) return true;
+  // Wie Go (Header.Get): ein leerer Wert zählt als fehlend
+  const site = req.headers["sec-fetch-site"];
+  if (site) return site === "same-origin" || site === "none";
+  return originMatchesHost(req);
+}
+
+/**
+ * Wie evcc bei schreibenden HTTP-Anfragen ohne Sec-Fetch-Site und beim WebSocket (coder/websocket):
+ * eine Origin muss zum Host der Anfrage passen, ohne Origin ist alles erlaubt
+ */
 function originMatchesHost(req: IncomingMessage): boolean {
   const origin = req.headers.origin;
   if (origin === undefined) return true;

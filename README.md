@@ -2,7 +2,7 @@
 
 Ein eigenständiger Dienst, der vor [evcc](https://evcc.io) sitzt und die evcc-Oberfläche um installierbare Addons erweitert, ohne evcc zu verändern.
 
-- Alle Anfragen inkl. WebSocket (`/ws`) gehen unverändert an evcc.
+- Alle Anfragen inkl. WebSocket (`/ws`) gehen an evcc. Der Proxy setzt dabei `Host` auf evcc und schreibt seine eigene Origin auf evcc um (neuere evcc-Versionen prüfen die Origin), fremde Origins bleiben unverändert.
 - In die evcc-Startseite wird ein Loader eingeschleust.
 - Im Menü „Mehr“ erscheint der Eintrag „Addons“ (`#/addons`).
 
@@ -20,7 +20,7 @@ Browser ──HTTP :80──► evcc-addons (Node ≥ 22)
                        ├─ /addons-static/<id>/*     Dateien installierter Addons
                        ├─ /addons-api/ext/<id>/*    Server-Teile der Addons (z. B. Tapo-Gateway)
                        ├─ /addons-api/*             Verwaltung
-                       └─ alles andere              → evcc :7070 (unverändert)
+                       └─ alles andere              → evcc :7070 (Host/Origin auf evcc)
 Browser ──HTTP :7070─► evcc direkt (ohne Addons)
 
 evcc ──HTTP──► /addons-api/ext/switches-tapo/<id>/<token>/… ──► Addon switches-tapo ──KLAP──► Tapo-Steckdose
@@ -164,6 +164,7 @@ Der Katalog im Modal „Addon hinzufügen“ braucht Internetzugang des Pi. Ohne
 - Addons mit Server-Teil (z. B. „Tapo-Steckdosen“) laufen zusätzlich im Proxy mit den Rechten des Dienst-Users `evcc-addons`.
 - Installieren, Umschalten, Einstellungen ändern und Deinstallieren erfordern den evcc-Admin-Login. Geprüft wird serverseitig über `api/auth/status` von evcc.
 - Ist die Authentifizierung in evcc deaktiviert, ist auch die Addon-Verwaltung offen.
+- Schreibende Anfragen fremder Seiten lehnt evcc weiterhin ab; der Proxy schreibt nur seine eigene Origin um.
 - Der Proxy greift nur auf Anforderung eines Admins ins Internet zu: `api.github.com` (Liste des Katalogs und neuestes Release von evcc-addons), `raw.githubusercontent.com` (Katalogeinträge) und die Release-Downloads der Katalogeinträge. Das neueste Release fragt er ab, wenn ein angemeldeter Admin die Seite „Addons“ öffnet (höchstens einmal pro Stunde); ohne Login fragt er nie. Die Downloads leiten auf `*.githubusercontent.com` weiter; das ist für Allow-Lists in Firewalls wichtig.
 - Der Proxy lädt nur URLs aus dem Katalog, nie eine URL, die der Browser mitschickt. Jede ZIP wird vor der Installation per sha256 gegen den Katalogeintrag geprüft.
 - Das Update von evcc-addons selbst installiert ein eigener Dienst als root (`evcc-addons-update`), der Proxy behält seine Sandbox. Der Proxy übergibt nur die gewünschte Versionsnummer. Der Updater lädt selbst und prüft: Die Version ist die von `releases/latest` aus `releaseUrl` und neuer als das installierte Paket, die sha256 des `.deb` stimmt mit dem `digest` des Release-Assets überein, Paketname und Version im `.deb` stimmen, und `apt` würde kein anderes Paket ändern. Die Anforderungsdatei liest er ohne Symlinks zu folgen.

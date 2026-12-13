@@ -1,4 +1,5 @@
-// Weiterleitung von HTTP-Anfragen an evcc (Streaming, optional HTML-Umschreibung)
+// Weiterleitung von HTTP-Anfragen an evcc (Streaming, Host und eigene Origin auf evcc,
+// optional HTML-Umschreibung)
 import http, {
   type IncomingHttpHeaders,
   type IncomingMessage,
@@ -50,14 +51,29 @@ export function targetPath(target: URL, reqUrl: string | undefined): string {
   return target.pathname.replace(/\/+$/, "") + (reqUrl ?? "/");
 }
 
+/**
+ * Header für evcc: Host des Ziels. evcc (ab 0.320.0) lehnt schreibende Anfragen und WebSockets
+ * ab, deren Origin nicht zum Host passt; eine Origin des Proxys selbst wird deshalb auf evcc
+ * umgeschrieben, fremde Origins bleiben unverändert, damit evcc sie weiterhin abweist.
+ */
+export function targetHeaders(headers: IncomingHttpHeaders, target: URL): IncomingHttpHeaders {
+  const result: IncomingHttpHeaders = { ...headers, host: target.host };
+  if (isProxyOrigin(headers.origin, headers.host)) result.origin = target.origin;
+  return result;
+}
+
+function isProxyOrigin(origin: string | undefined, host: string | undefined): boolean {
+  if (origin === undefined || host === undefined || !URL.canParse(origin)) return false;
+  return new URL(origin).host.toLowerCase() === host.toLowerCase();
+}
+
 export function forwardRequest(
   req: IncomingMessage,
   res: ServerResponse,
   target: URL,
   opts: ForwardOptions,
 ): void {
-  const headers = stripHopByHop(req.headers);
-  headers.host = target.host;
+  const headers = targetHeaders(stripHopByHop(req.headers), target);
   if (opts.transformHtml) delete headers["accept-encoding"];
   const upstream = requestModule(target).request(target, {
     method: req.method,

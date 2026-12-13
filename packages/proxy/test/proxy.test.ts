@@ -66,6 +66,52 @@ describe("Weiterleitung", () => {
     expect(echo.headers.host).toBe(`127.0.0.1:${evcc.port}`);
   });
 
+  describe("Origin (evcc prüft Origin gegen Host)", () => {
+    type Echo = { headers: Record<string, string | undefined> };
+    const post = (path: string, headers: Record<string, string> = {}) =>
+      rawRequest(`${proxy.url}${path}`, {
+        method: "POST",
+        headers: { host: "evcc.local", ...headers },
+      });
+    const echoHeaders = async (headers: Record<string, string> = {}) =>
+      (JSON.parse((await post("/echo", headers)).body.toString()) as Echo).headers;
+
+    it("schreibt die Origin des Proxys bei HTTP auf evcc um", async () => {
+      const headers = await echoHeaders({ origin: "http://evcc.local" });
+      expect(headers.origin).toBe(evcc.url);
+      expect(headers.host).toBe(`127.0.0.1:${evcc.port}`);
+    });
+
+    it("lässt Schreibzugriffe mit Proxy-Origin zu", async () => {
+      const res = await post("/api/loadpoints/1/mode/pv", { origin: "http://evcc.local" });
+      expect(res.status).toBe(200);
+      expect(evcc.loadpoints.modes.map((m) => m.mode)).toEqual(["pv"]);
+    });
+
+    it.each(["http://attacker.example", "null"])(
+      "lässt die fremde Origin %s unverändert, sodass evcc sie ablehnt",
+      async (origin) => {
+        const res = await post("/api/loadpoints/1/mode/pv", { origin });
+        expect(res.status).toBe(403);
+        expect(evcc.loadpoints.modes).toEqual([]);
+      },
+    );
+
+    it("reicht Anfragen ohne Origin ohne Origin durch", async () => {
+      expect((await echoHeaders()).origin).toBeUndefined();
+    });
+
+    it("schreibt nur die Origin um, Sec-Fetch-Site bleibt", async () => {
+      // Echo geht nicht: evcc lehnt cross-site ab. 403 trotz passender Origin belegt den Header
+      const res = await post("/api/loadpoints/1/mode/pv", {
+        origin: "http://evcc.local",
+        "sec-fetch-site": "cross-site",
+      });
+      expect(res.status).toBe(403);
+      expect(evcc.loadpoints.modes).toEqual([]);
+    });
+  });
+
   it.each(["/slow", "/"])(
     "überlebt einen Client-Abbruch, bevor evcc auf %s antwortet",
     async (path) => {

@@ -2,6 +2,12 @@
 
 Was sich in den einzelnen Versionen von evcc-addons für dich ändert. Installation und Update stehen in der [README](README.md#installation-auf-dem-raspberry-pi).
 
+## 2.2.4 (2026-12-13)
+
+**Änderungen in evcc werden über evcc-addons wieder gespeichert.** Seit evcc 0.320.0 lehnte evcc über evcc-addons jede Änderung ab, z. B. Ladeplan aktivieren, Modus oder Limits umstellen. evcc zeigte dazu eine Fehlermeldung mit „403“, und nach dem Schließen eines Fensters war die Änderung weg. Mit 2.2.4 funktioniert das wieder.
+
+Das Update geht wie gewohnt über „Aktualisieren“ auf der Seite „Addons“.
+
 ## 2.2.3 (2026-12-09)
 
 **evcc lädt wieder nach einem evcc-Update.** Neuere evcc-Versionen lehnten die Live-Verbindung über evcc-addons ab. Die Seite blieb schwarz und zeigte „Keine Verbindung zum Server“. Mit 2.2.3 funktioniert evcc wieder wie gewohnt, mitsamt deinen Addons.
